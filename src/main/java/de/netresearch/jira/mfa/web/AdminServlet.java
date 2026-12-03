@@ -141,17 +141,44 @@ public class AdminServlet extends MfaServletSupport {
                 .append(option("ALLOW", "Allow (insecure: bypasses the second factor)", s.basicAuthPolicy == MfaSettings.BasicAuthPolicy.ALLOW))
                 .append("</select>")
                 .append(area("basicAuthAllowedUsers", "Users still allowed to use Basic authentication (service accounts)", MfaSettings.formatList(s.basicAuthAllowedUsers)))
-                .append(field("rpId", "Passkey relying party ID (empty = host of the base URL; applies to new passkeys; read the README before changing it or the base URL)", s.rpId, "text"))
-                .append(area("relatedOrigins", "Further origins Jira is used from (one per line, such as https://jira.example.org)", MfaSettings.formatList(s.relatedOrigins)))
-                .append(field("legacyRpId", "Relying party ID of passkeys registered before it was stored (empty = the current one)", s.legacyRpId, "text"))
-                .append(field("noticeDeadline", "Last day for passkeys of an older relying party ID (YYYY-MM-DD; empty = no notice). After a sign-in"
-                        + " with such a passkey, the user is asked to create a new one and is told this date", s.noticeDeadline, "text"))
+                .append(passkeySettings(s))
                 .append(field("issuer", "Name shown in authenticator apps", s.issuer, "text"))
                 .append(field("maxFailures", "Failed attempts before lockout", Integer.toString(s.maxFailures), "number"))
                 .append(field("lockoutMinutes", "Lockout duration (minutes)", Integer.toString(s.lockoutMinutes), "number"))
                 .append("<button type=\"submit\" id=\"save-settings\">Save settings</button></form></div>");
         Html.page(resp, "Two-step verification administration", header(req, user(), true), b.toString(), null);
     }
+
+    /**
+     * The passkey settings as one group: the ID for new passkeys first, with the ID
+     * in effect now, then the ID of passkeys without a stored one (easily mistaken
+     * for the first when both are being changed), the origins and the notice date.
+     */
+    private String passkeySettings(MfaSettings s) {
+        String current;
+        try {
+            current = mfa.passkeys().rpId();
+        } catch (IllegalArgumentException e) {
+            current = null;
+        }
+        String now = current == null || current.isEmpty()
+                ? "none: the host of the base URL is not a valid host name; set the ID above"
+                : "<code id=\"rpId-current-value\">" + Html.esc(current) + "</code>";
+        return "<fieldset id=\"passkey-settings\"><legend>Passkeys</legend>"
+                + field("rpId", LABEL_RP_ID, s.rpId, "text", "rpId-current")
+                + "<p class=\"muted\" id=\"rpId-current\">Relying party ID of new passkeys now: " + now + "</p>"
+                + field("legacyRpId", LABEL_LEGACY_RP_ID, s.legacyRpId, "text")
+                + area("relatedOrigins", "Further origins Jira is used from (one per line, such as https://jira.example.org)",
+                        MfaSettings.formatList(s.relatedOrigins))
+                + field("noticeDeadline", "Last day for passkeys of an older relying party ID (YYYY-MM-DD; empty = no notice). After a sign-in"
+                        + " with such a passkey, the user is asked to create a new one and is told this date", s.noticeDeadline, "text")
+                + "</fieldset>";
+    }
+
+    static final String LABEL_RP_ID = "Passkey relying party ID, for new passkeys (empty = host of the base URL;"
+            + " read the README before changing it or the base URL)";
+    static final String LABEL_LEGACY_RP_ID = "Relying party ID of passkeys without a stored ID (registered with version 0.2.0 or older;"
+            + " usually the old host; empty = the current one)";
 
     private static String row(String k, String v) {
         return "<tr><th scope=\"row\">" + Html.esc(k) + "</th><td>" + Html.esc(v) + "</td></tr>";
@@ -163,8 +190,14 @@ public class AdminServlet extends MfaServletSupport {
     }
 
     private static String field(String name, String label, String value, String type) {
+        return field(name, label, value, type, null);
+    }
+
+    /** A labelled input; {@code describedBy} (may be null) names the element that describes it. */
+    private static String field(String name, String label, String value, String type, String describedBy) {
         return "<label for=\"" + name + "\">" + Html.esc(label) + "</label><input type=\"" + type + "\" id=\"" + name
-                + "\" name=\"" + name + "\" value=\"" + Html.esc(value) + "\">";
+                + "\" name=\"" + name + "\" value=\"" + Html.esc(value) + "\""
+                + (describedBy == null ? "" : " aria-describedby=\"" + describedBy + "\"") + ">";
     }
 
     private static String option(String value, String label, boolean selected) {
