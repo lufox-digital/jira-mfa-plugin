@@ -165,8 +165,7 @@ public class AdminServlet extends MfaServletSupport {
                 ? "none: the host of the base URL is not a valid host name; set the ID above"
                 : "<code id=\"rpId-current-value\">" + Html.esc(current) + "</code>";
         return "<fieldset id=\"passkey-settings\"><legend>Passkeys</legend>"
-                + "<label for=\"rpId\">" + Html.esc(LABEL_RP_ID) + "</label>"
-                + "<input type=\"text\" id=\"rpId\" name=\"rpId\" value=\"" + Html.esc(s.rpId) + "\" aria-describedby=\"rpId-current\">"
+                + field("rpId", LABEL_RP_ID, s.rpId, "text", "rpId-current")
                 + "<p class=\"muted\" id=\"rpId-current\">Relying party ID of new passkeys now: " + now + "</p>"
                 + field("legacyRpId", LABEL_LEGACY_RP_ID, s.legacyRpId, "text")
                 + area("relatedOrigins", "Further origins Jira is used from (one per line, such as https://jira.example.org)",
@@ -191,8 +190,14 @@ public class AdminServlet extends MfaServletSupport {
     }
 
     private static String field(String name, String label, String value, String type) {
+        return field(name, label, value, type, null);
+    }
+
+    /** A labelled input; {@code describedBy} (may be null) names the element that describes it. */
+    private static String field(String name, String label, String value, String type, String describedBy) {
         return "<label for=\"" + name + "\">" + Html.esc(label) + "</label><input type=\"" + type + "\" id=\"" + name
-                + "\" name=\"" + name + "\" value=\"" + Html.esc(value) + "\">";
+                + "\" name=\"" + name + "\" value=\"" + Html.esc(value) + "\""
+                + (describedBy == null ? "" : " aria-describedby=\"" + describedBy + "\"") + ">";
     }
 
     private static String option(String value, String label, boolean selected) {

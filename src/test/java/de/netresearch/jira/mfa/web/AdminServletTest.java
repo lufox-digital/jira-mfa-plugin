@@ -147,6 +147,8 @@ class AdminServletTest {
     @Test
     void aBaseUrlWithoutUsableHostIsNamedInsteadOfFailing() {
         baseUrl = "http://jira_test:8080";
-        assertTrue(group(page()).contains("now: none: the host of the base URL is not a valid host name"));
+        assertTrue(group(page()).contains("now: none: the host of the base URL is not a valid host name"), "no host");
+        baseUrl = "http://jira test";
+        assertTrue(group(page()).contains("now: none: the host of the base URL is not a valid host name"), "not a URL at all");
     }
 }
