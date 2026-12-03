@@ -37,13 +37,18 @@ public class NoticeServlet extends MfaServletSupport {
         String value = session == null ? null : MfaService.takeForUser(session, S_NOTICE, u.getKey());
         LocalDate deadline = deadline(mfa.settings().noticeDeadline);
         int nl = value == null ? -1 : value.indexOf('\n');
-        if (nl < 0 || deadline == null) {
+        if (nl < 0) {
             resp.sendRedirect(req.getContextPath() + "/secure/Dashboard.jspa");
             return;
         }
         String rpId = value.substring(0, nl);
         // stored by WebAuthnServlet from takeReturnUrl: the context path and a safe local path
         String target = value.substring(nl + 1);
+        if (deadline == null) {
+            // the setting was cleared since the sign-in: go on as if there had been no notice
+            resp.sendRedirect(target);
+            return;
+        }
         Messages m = Messages.forCurrentUser();
         String setupLink = "<a id=\"notice-setup\" href=\"" + Html.esc(req.getContextPath() + SERVLET + "/setup") + "\">"
                 + m.html("title") + "</a>";

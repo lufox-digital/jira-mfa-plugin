@@ -235,9 +235,10 @@ public class SetupServlet extends MfaServletSupport {
                     .append(m.html("setup.passkey.step1")).append("</li><li>").append(m.html("setup.passkey.step2"))
                     .append(codesFollow ? "</li><li>" + m.html("setup.passkey.step3") : "").append("</li></ol>");
         } else {
-            // the host a passkey belongs to, only while the user has one of an older relying party ID
+            // the host a passkey belongs to, while the notice is on and the user has one of an older relying party ID
             String current = mfa.passkeys().rpId();
-            boolean showRpId = passkeys.stream().anyMatch(p -> !current.equals(mfa.passkeys().effectiveRpId(p)));
+            boolean showRpId = !mfa.settings().noticeDeadline.isEmpty()
+                    && passkeys.stream().anyMatch(p -> !current.equals(mfa.passkeys().effectiveRpId(p)));
             b.append("<table><thead><tr><th scope=\"col\">").append(m.html("setup.passkey.colName"))
                     .append(showRpId ? "</th><th scope=\"col\">" + m.html("setup.passkey.colRpId") : "")
                     .append("</th><th scope=\"col\">").append(m.html("setup.passkey.colAdded"))

@@ -236,7 +236,7 @@ try {
   assert(page.url() === NEW + '/secure/Dashboard.jspa', 'dismissed, the notice does not come back in this session: ' + page.url());
   await page.goto(NEW + '/plugins/servlet/mfa/setup');
   assert(await page.locator('#passkey-card th', { hasText: 'Belongs to' }).count() === 1
-    && (await page.locator('#passkey-card tbody').innerText()).includes('jira.example.com'), 'the setup page shows where the old passkey belongs');
+    && await page.locator('#passkey-card tbody td', { hasText: /^jira\.example\.com$/ }).count() === 1, 'the setup page shows where the old passkey belongs');
   await setLocale(NEW, 'de_DE');
   await passkeyLogin(NEW);
   const de = await noticeText(NEW);
