@@ -26,6 +26,11 @@ public final class MfaSettings {
     public final Set<String> relatedOrigins;
     /** Relying party ID of passkeys stored without one; empty means the current one. */
     public final String legacyRpId;
+    /**
+     * Last day (ISO date) on which passkeys of an older relying party ID are meant to work;
+     * empty means no notice after a sign-in with such a passkey.
+     */
+    public final String noticeDeadline;
     public final String issuer;
     public final int maxFailures;
     public final int lockoutMinutes;
@@ -33,6 +38,14 @@ public final class MfaSettings {
     public MfaSettings(boolean enabled, Set<String> enforcedGroups, Set<String> exemptGroups, Set<String> exemptUsers,
                        int graceDays, BasicAuthPolicy basicAuthPolicy, Set<String> basicAuthAllowedUsers,
                        String rpId, Set<String> relatedOrigins, String legacyRpId,
+                       String issuer, int maxFailures, int lockoutMinutes) {
+        this(enabled, enforcedGroups, exemptGroups, exemptUsers, graceDays, basicAuthPolicy, basicAuthAllowedUsers,
+                rpId, relatedOrigins, legacyRpId, "", issuer, maxFailures, lockoutMinutes);
+    }
+
+    public MfaSettings(boolean enabled, Set<String> enforcedGroups, Set<String> exemptGroups, Set<String> exemptUsers,
+                       int graceDays, BasicAuthPolicy basicAuthPolicy, Set<String> basicAuthAllowedUsers,
+                       String rpId, Set<String> relatedOrigins, String legacyRpId, String noticeDeadline,
                        String issuer, int maxFailures, int lockoutMinutes) {
         this.enabled = enabled;
         this.enforcedGroups = lower(enforcedGroups);
@@ -44,6 +57,7 @@ public final class MfaSettings {
         this.rpId = rpId == null ? "" : rpId.trim();
         this.relatedOrigins = Collections.unmodifiableSet(new LinkedHashSet<>(relatedOrigins));
         this.legacyRpId = legacyRpId == null ? "" : legacyRpId.trim();
+        this.noticeDeadline = noticeDeadline == null ? "" : noticeDeadline.trim();
         this.issuer = issuer == null || issuer.trim().isEmpty() ? "Jira" : issuer.trim();
         this.maxFailures = Math.max(1, maxFailures);
         this.lockoutMinutes = Math.max(1, lockoutMinutes);

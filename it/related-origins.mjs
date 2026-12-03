@@ -11,7 +11,7 @@ import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
-import { BASE, assert, chromiumPath, rawGet, rawRequest } from './lib.mjs';
+import { BASE, assert, chromiumPath, rawGet, rawRequest, shot } from './lib.mjs';
 
 const OLD = 'https://jira.example.com';
 const NEW = 'https://jira.example.org';
@@ -115,6 +115,19 @@ async function passkeyLogin(base) {
   return options.publicKey;
 }
 
+// The notice page after a passkey sign-in: its text, or null when the sign-in went straight on.
+async function noticeText(base) {
+  if (page.url() !== base + '/plugins/servlet/mfa/notice') return null;
+  return (await page.locator('#passkey-notice p.notice').innerText()).replace(/\s+/g, ' ').trim();
+}
+
+async function setLocale(base, locale) {
+  const status = await page.evaluate(async ([url, body]) => (await fetch(url, {
+    method: 'PUT', body, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Atlassian-Token': 'no-check' },
+  })).status, [base + '/rest/api/2/mypreferences?key=jira.user.locale', locale]);
+  assert(status < 300, `profile language set to ${locale} (HTTP ${status})`);
+}
+
 async function addPasskey(base, label) {
   await page.goto(base + '/plugins/servlet/mfa/setup');
   await page.fill('#passkey-label', label);
@@ -203,6 +216,35 @@ try {
   await setBaseUrl(NEW);
   const moved = await passkeyLogin(NEW);
   assert(moved.rpId === 'jira.example.com', 'after the move the old passkey still works on the new host');
+  assert(await noticeText(NEW) === null, 'without a deadline the old passkey leads on without a notice');
+
+  // the notice after a sign-in with a passkey of the old ID
+  const badDeadline = await saveSettings({ noticeDeadline: '31.12.2099' });
+  assert(badDeadline.includes('is not a valid deadline'), 'a deadline that is no ISO date is refused: ' + badDeadline);
+  assert((await saveSettings({ noticeDeadline: '2099-12-31' })).includes('saved'), 'deadline saved');
+  await passkeyLogin(NEW);
+  const en = await noticeText(NEW);
+  assert(en === 'Your passkey still belongs to jira.example.com and works only until December 31, 2099. '
+    + 'Create a new passkey now under Two-step verification and then delete the old one.', 'the notice names the old ID and the deadline: ' + en);
+  assert(await page.getAttribute('#notice-setup', 'href') === '/plugins/servlet/mfa/setup', 'the notice links to the setup page');
+  await shot(page, 'notice-en');
+  const next = await page.getAttribute('#notice-continue', 'href');
+  assert(/^\/(default\.jsp|secure\/(Dashboard|MyJiraHome)\.jspa)$/.test(next), 'Continue leads to the page the sign-in was for: ' + next);
+  await Promise.all([page.waitForNavigation(), page.click('#notice-continue')]);
+  assert(page.url().startsWith(NEW + '/secure/Dashboard.jspa'), 'Continue opens Jira: ' + page.url());
+  await page.goto(NEW + '/plugins/servlet/mfa/notice');
+  assert(page.url() === NEW + '/secure/Dashboard.jspa', 'dismissed, the notice does not come back in this session: ' + page.url());
+  await page.goto(NEW + '/plugins/servlet/mfa/setup');
+  assert(await page.locator('#passkey-card th', { hasText: 'Belongs to' }).count() === 1
+    && await page.locator('#passkey-card tbody td', { hasText: /^jira\.example\.com$/ }).count() === 1, 'the setup page shows where the old passkey belongs');
+  await setLocale(NEW, 'de_DE');
+  await passkeyLogin(NEW);
+  const de = await noticeText(NEW);
+  assert(de === 'Ihr Passkey geh\u00f6rt noch zu jira.example.com und gilt nur noch bis 31. Dezember 2099. '
+    + 'Legen Sie jetzt unter Best\u00e4tigung in zwei Schritten einen neuen Passkey an und l\u00f6schen Sie danach den alten.', 'the notice in German: ' + de);
+  assert(await page.getAttribute('html', 'lang') === 'de', 'the notice page declares German');
+  await shot(page, 'notice-de');
+  await setLocale(NEW, 'en_US');
   const oldOnly = await overview();
   assert(oldOnly.cell === '1\njira.example.com: 1' && oldOnly.row.endsWith(',1,10,,jira.example.com: 1'), `the overview shows who has only an old passkey (${JSON.stringify(oldOnly)})`);
   await addPasskey(NEW, 'New host key');
@@ -213,11 +255,38 @@ try {
     `the overview shows the passkeys of both IDs (${JSON.stringify(both)})`);
   const onNew = await passkeyLogin(NEW);
   assert(onNew.rpId === 'jira.example.org' && onNew.allowCredentials.length === 1, 'on the new host the new passkey is asked for, alone');
+  assert(await noticeText(NEW) === null, 'a sign-in with a passkey of the current ID shows no notice');
   const onOld = await passkeyLogin(OLD);
   assert(onOld.rpId === 'jira.example.com' && onOld.allowCredentials.length === 1, 'on the old host the old passkey is asked for, alone');
+  const hasNew = await noticeText(OLD);
+  assert(hasNew === 'Your passkey still belongs to jira.example.com and works only until December 31, 2099. '
+    + 'You already have a new passkey. Delete the old one under Two-step verification.', 'with a new passkey the notice asks only to delete the old one: ' + hasNew);
+  assert((await saveSettings({ noticeDeadline: '2020-01-01' })).includes('saved'), 'a deadline in the past saved');
+  await passkeyLogin(OLD);
+  const ended = await noticeText(OLD);
+  assert(ended && ended.startsWith('Your passkey still belongs to jira.example.com. It was meant to work only until January 1, 2020'), 'after the deadline the notice says so: ' + ended);
+
+  // our own move: the base URL stays on the old host, the setting sends new passkeys to the new ID
+  await setBaseUrl(OLD);
+  assert((await saveSettings({ rpId: 'jira.example.org', noticeDeadline: '2099-12-31' })).includes('saved'), 'relying party ID set to the new host');
+  const viaSetting = await passkeyLogin(OLD);
+  assert(viaSetting.rpId === 'jira.example.com', 'on the old host the old passkey is still asked for');
+  assert((await noticeText(OLD) || '').includes('You already have a new passkey'), 'and the notice follows it');
+  // a second device, so the new passkey is not refused as one this authenticator already holds
+  await cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId });
+  const second = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true },
+  });
+  wellKnownReads.length = 0;
+  await addPasskey(OLD, 'Registered on the old host');
+  const fresh = (await cdp.send('WebAuthn.getCredentials', { authenticatorId: second.authenticatorId })).credentials.map((c) => c.rpId);
+  assert(JSON.stringify(fresh) === '["jira.example.org"]', 'a passkey registered on the old host belongs to the new ID: ' + fresh);
+  assert(wellKnownReads.some((r) => r.host === 'jira.example.org' && r.status === 200), 'the browser read the list on the new host');
+  const withFresh = await passkeyLogin(NEW);
+  assert(withFresh.rpId === 'jira.example.org' && await noticeText(NEW) === null, 'the passkey registered on the old host signs in on the new one, without a notice');
   console.log('ALL OK');
 } finally {
-  await saveSettings({ relatedOrigins: '', legacyRpId: '', rpId: '' }).catch((e) => console.error('settings not restored: ' + e.message));
+  await saveSettings({ relatedOrigins: '', legacyRpId: '', rpId: '', noticeDeadline: '' }).catch((e) => console.error('settings not restored: ' + e.message));
   // a timebomb licence has 10 users, and e2e.mjs needs most of them
   await admin('DELETE', '/rest/api/2/user?username=' + USER.name).catch((e) => console.error('user not deleted: ' + e.message));
   await setBaseUrl(BASE).catch((e) => console.error('base URL not restored: ' + e.message));

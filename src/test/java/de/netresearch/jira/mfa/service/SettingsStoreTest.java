@@ -29,6 +29,8 @@ class SettingsStoreTest {
         MfaSettings s = store().get();
         assertEquals(Set.of(), s.relatedOrigins);
         assertEquals("", s.legacyRpId);
+        assertEquals("", s.noticeDeadline, "no notice unless the administrator sets a deadline");
+        assertEquals("", MfaSettings.defaults().noticeDeadline);
         assertEquals(Set.of(), MfaSettings.defaults().relatedOrigins);
         assertEquals("", MfaSettings.defaults().legacyRpId);
     }
@@ -49,5 +51,15 @@ class SettingsStoreTest {
     void aStoredOriginThatIsNotValidIsLeftOut() {
         stored.put(NS + "relatedOrigins", "https://*.example.org\nhttps://JIRA.example.org:443\nhttp://jira.example.net");
         assertEquals(List.of("https://jira.example.org"), List.copyOf(store().get().relatedOrigins));
+    }
+
+    @Test
+    void theNoticeDeadlineIsReadBackAndAnInvalidStoredOneMeansNoNotice() {
+        MfaSettings s = new MfaSettings(true, Set.of(), Set.of(), Set.of(), 14, MfaSettings.BasicAuthPolicy.BLOCK, Set.of(), "jira.example.org",
+                Set.of(), "jira.example.com", "2026-12-31", "Jira", 5, 15);
+        store().save(s);
+        assertEquals("2026-12-31", store().get().noticeDeadline);
+        stored.put(NS + "noticeDeadline", "31.12.2026");
+        assertEquals("", store().get().noticeDeadline);
     }
 }

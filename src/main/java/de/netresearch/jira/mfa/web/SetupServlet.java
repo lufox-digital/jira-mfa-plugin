@@ -189,6 +189,7 @@ public class SetupServlet extends MfaServletSupport {
     }
 
     private static final String H2_P = "</h2><p>";
+    private static final String TD_TD = "</td><td>";
     private static final String BUTTON_FORM_DIV = "</button></form></div>";
     private static final String TOTP_UNAVAILABLE = "setup.totp.unavailable";
 
@@ -235,13 +236,19 @@ public class SetupServlet extends MfaServletSupport {
                     .append(m.html("setup.passkey.step1")).append("</li><li>").append(m.html("setup.passkey.step2"))
                     .append(codesFollow ? "</li><li>" + m.html("setup.passkey.step3") : "").append("</li></ol>");
         } else {
+            // the host a passkey belongs to, while the notice is on and the user has one of an older relying party ID
+            String current = mfa.passkeys().rpId();
+            boolean showRpId = !mfa.settings().noticeDeadline.isEmpty()
+                    && passkeys.stream().anyMatch(p -> !current.equals(mfa.passkeys().effectiveRpId(p)));
             b.append("<table><thead><tr><th scope=\"col\">").append(m.html("setup.passkey.colName"))
+                    .append(showRpId ? "</th><th scope=\"col\">" + m.html("setup.passkey.colRpId") : "")
                     .append("</th><th scope=\"col\">").append(m.html("setup.passkey.colAdded"))
                     .append("</th><th scope=\"col\"><span class=\"muted\">").append(m.html("setup.passkey.colAction"))
                     .append("</span></th></tr></thead><tbody>");
             for (MfaPasskey p : passkeys) {
-                b.append("<tr><td>").append(Html.esc(p.getLabel())).append("</td><td>")
-                        .append(DATE.format(Instant.ofEpochMilli(p.getCreated()))).append("</td><td>")
+                b.append("<tr><td>").append(Html.esc(p.getLabel())).append(TD_TD)
+                        .append(showRpId ? Html.esc(mfa.passkeys().effectiveRpId(p)) + TD_TD : "")
+                        .append(DATE.format(Instant.ofEpochMilli(p.getCreated()))).append(TD_TD)
                         .append(postForm(req, "passkey-remove", "inline")).append(Html.hidden("id", Integer.toString(p.getID())))
                         .append("<button type=\"submit\" class=\"secondary\" aria-label=\"").append(m.html("setup.passkey.removeLabel", p.getLabel()))
                         .append("\">").append(m.html("setup.passkey.remove")).append("</button></form></td></tr>");

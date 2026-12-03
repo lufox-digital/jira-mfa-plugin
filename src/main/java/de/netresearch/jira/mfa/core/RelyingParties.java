@@ -2,6 +2,8 @@ package de.netresearch.jira.mfa.core;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
@@ -97,6 +99,23 @@ public final class RelyingParties {
             throw new InvalidSettingException("\"" + raw + "\" is not a valid relying party ID. Enter a host name without scheme and port.");
         }
         return id;
+    }
+
+    /** The deadline for passkeys of an older relying party ID as entered: an ISO date (YYYY-MM-DD), or empty. */
+    public static String noticeDeadline(String raw) throws InvalidSettingException {
+        String value = raw == null ? "" : raw.trim();
+        if (value.isEmpty()) {
+            return "";
+        }
+        try {
+            // ISO_LOCAL_DATE also takes signed and longer years such as +10000-01-01
+            if (!value.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                throw new DateTimeParseException("not YYYY-MM-DD", value, 0);
+            }
+            return LocalDate.parse(value).toString();
+        } catch (DateTimeParseException e) {
+            throw new InvalidSettingException("\"" + raw + "\" is not a valid deadline. Enter a date as YYYY-MM-DD, or leave it empty.");
+        }
     }
 
     /** Every origin a ceremony may come from: the base URL's, then the configured ones. */

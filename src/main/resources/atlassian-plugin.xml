@@ -39,6 +39,9 @@
     <servlet key="mfa-webauthn" class="de.netresearch.jira.mfa.web.WebAuthnServlet">
         <url-pattern>/mfa/webauthn/*</url-pattern>
     </servlet>
+    <servlet key="mfa-notice" class="de.netresearch.jira.mfa.web.NoticeServlet">
+        <url-pattern>/mfa/notice</url-pattern>
+    </servlet>
     <servlet key="mfa-admin" class="de.netresearch.jira.mfa.web.AdminServlet">
         <url-pattern>/mfa/admin</url-pattern>
     </servlet>

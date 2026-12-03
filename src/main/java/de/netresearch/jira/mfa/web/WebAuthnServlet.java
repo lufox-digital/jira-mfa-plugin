@@ -151,6 +151,12 @@ public class WebAuthnServlet extends MfaServletSupport {
                     String target = takeReturnUrl(req);
                     mfa.recordPasskeySuccess(u, req.getRemoteAddr());
                     mfa.markVerified(req, u);
+                    String olderRpId = olderRpIdForNotice(pk, stored);
+                    if (olderRpId != null) {
+                        // the notice page shows where the passkey belongs and then leads on to the target
+                        MfaService.putForUser(req.getSession(true), NoticeServlet.S_NOTICE, u.getKey(), olderRpId + "\n" + target);
+                        target = req.getContextPath() + SERVLET + "/notice";
+                    }
                     json(resp, 200, "{\"ok\":true,\"redirect\":" + jsonString(target) + "}");
                     return;
                 }
@@ -189,6 +195,22 @@ public class WebAuthnServlet extends MfaServletSupport {
             json(resp, status, body);
         } catch (IOException e) {
             LOG.debug("could not send the WebAuthn error answer: {}", e.toString());
+        }
+    }
+
+    /**
+     * The older relying party ID of the passkey just used, if the notice is configured;
+     * otherwise null. The notice is optional: a failure here must not fail the sign-in.
+     */
+    private String olderRpIdForNotice(PasskeyService pk, String storedRequest) {
+        if (mfa.settings().noticeDeadline.isEmpty()) {
+            return null;
+        }
+        try {
+            return pk.olderRpId(storedRequest);
+        } catch (IOException | RuntimeException e) {
+            LOG.warn("cannot tell the relying party ID of a passkey sign-in; no notice shown: {}", e.toString());
+            return null;
         }
     }
 
