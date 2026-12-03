@@ -9,6 +9,7 @@ import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 import java.io.IOException;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 
 /**
@@ -52,7 +53,7 @@ public class NoticeServlet extends MfaServletSupport {
         Messages m = Messages.forCurrentUser();
         String setupLink = "<a id=\"notice-setup\" href=\"" + Html.esc(req.getContextPath() + SERVLET + "/setup") + "\">"
                 + m.html("title") + "</a>";
-        String[] keys = sentenceKeys(deadline, LocalDate.now(), mfa.passkeys().hasCurrentPasskey(u.getKey()));
+        String[] keys = sentenceKeys(deadline, LocalDate.now(ZoneId.systemDefault()), mfa.passkeys().hasCurrentPasskey(u.getKey()));
         String body = "<div class=\"card\" id=\"passkey-notice\"><h1>" + m.html("notice.heading") + "</h1>"
                 + "<p class=\"notice\">" + m.html(keys[0], rpId, m.date(deadline)) + " " + m.htmlWith(keys[1], setupLink) + "</p>"
                 + "<p><a class=\"button\" id=\"notice-continue\" href=\"" + Html.esc(target) + "\">" + m.html("notice.continue") + "</a></p></div>";

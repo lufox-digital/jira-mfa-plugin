@@ -189,6 +189,7 @@ public class SetupServlet extends MfaServletSupport {
     }
 
     private static final String H2_P = "</h2><p>";
+    private static final String TD_TD = "</td><td>";
     private static final String BUTTON_FORM_DIV = "</button></form></div>";
     private static final String TOTP_UNAVAILABLE = "setup.totp.unavailable";
 
@@ -245,9 +246,9 @@ public class SetupServlet extends MfaServletSupport {
                     .append("</th><th scope=\"col\"><span class=\"muted\">").append(m.html("setup.passkey.colAction"))
                     .append("</span></th></tr></thead><tbody>");
             for (MfaPasskey p : passkeys) {
-                b.append("<tr><td>").append(Html.esc(p.getLabel())).append("</td><td>")
-                        .append(showRpId ? Html.esc(mfa.passkeys().effectiveRpId(p)) + "</td><td>" : "")
-                        .append(DATE.format(Instant.ofEpochMilli(p.getCreated()))).append("</td><td>")
+                b.append("<tr><td>").append(Html.esc(p.getLabel())).append(TD_TD)
+                        .append(showRpId ? Html.esc(mfa.passkeys().effectiveRpId(p)) + TD_TD : "")
+                        .append(DATE.format(Instant.ofEpochMilli(p.getCreated()))).append(TD_TD)
                         .append(postForm(req, "passkey-remove", "inline")).append(Html.hidden("id", Integer.toString(p.getID())))
                         .append("<button type=\"submit\" class=\"secondary\" aria-label=\"").append(m.html("setup.passkey.removeLabel", p.getLabel()))
                         .append("\">").append(m.html("setup.passkey.remove")).append("</button></form></td></tr>");
