@@ -147,7 +147,7 @@ class RelyingPartiesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"31.12.2026", "2026-02-30", "2026-12-31T00:00", "tomorrow", "2026-1-5"})
+    @ValueSource(strings = {"31.12.2026", "2026-02-30", "2026-12-31T00:00", "tomorrow", "2026-1-5", "+10000-01-01", "-2026-12-31", "02026-12-31"})
     void aNoticeDeadlineThatIsNoIsoDateIsRefused(String raw) {
         InvalidSettingException e = assertThrows(InvalidSettingException.class, () -> RelyingParties.noticeDeadline(raw));
         assertTrue(e.getMessage().contains("YYYY-MM-DD"));

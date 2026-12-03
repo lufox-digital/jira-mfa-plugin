@@ -108,6 +108,10 @@ public final class RelyingParties {
             return "";
         }
         try {
+            // ISO_LOCAL_DATE also takes signed and longer years such as +10000-01-01
+            if (!value.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) {
+                throw new DateTimeParseException("not YYYY-MM-DD", value, 0);
+            }
             return LocalDate.parse(value).toString();
         } catch (DateTimeParseException e) {
             throw new InvalidSettingException("\"" + raw + "\" is not a valid deadline. Enter a date as YYYY-MM-DD, or leave it empty.");
