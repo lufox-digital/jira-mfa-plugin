@@ -62,6 +62,7 @@ public class AdminServlet extends MfaServletSupport {
                         req.getParameter("rpId"),
                         RelyingParties.relatedOrigins(MfaSettings.parseList(req.getParameter("relatedOrigins"))),
                         RelyingParties.relyingPartyId(req.getParameter("legacyRpId")),
+                        RelyingParties.noticeDeadline(req.getParameter("noticeDeadline")),
                         req.getParameter("issuer"),
                         Integer.parseInt(req.getParameter("maxFailures").trim()),
                         Integer.parseInt(req.getParameter("lockoutMinutes").trim()));
@@ -143,6 +144,8 @@ public class AdminServlet extends MfaServletSupport {
                 .append(field("rpId", "Passkey relying party ID (empty = host of the base URL; applies to new passkeys; read the README before changing it or the base URL)", s.rpId, "text"))
                 .append(area("relatedOrigins", "Further origins Jira is used from (one per line, such as https://jira.example.org)", MfaSettings.formatList(s.relatedOrigins)))
                 .append(field("legacyRpId", "Relying party ID of passkeys registered before it was stored (empty = the current one)", s.legacyRpId, "text"))
+                .append(field("noticeDeadline", "Last day for passkeys of an older relying party ID (YYYY-MM-DD; empty = no notice). After a sign-in"
+                        + " with such a passkey, the user is asked to create a new one and is told this date", s.noticeDeadline, "text"))
                 .append(field("issuer", "Name shown in authenticator apps", s.issuer, "text"))
                 .append(field("maxFailures", "Failed attempts before lockout", Integer.toString(s.maxFailures), "number"))
                 .append(field("lockoutMinutes", "Lockout duration (minutes)", Integer.toString(s.lockoutMinutes), "number"))

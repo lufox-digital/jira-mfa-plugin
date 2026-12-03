@@ -61,6 +61,49 @@ class PasskeyServiceTest {
         }
     });
 
+    @Test
+    void theSettingMovesNewPasskeysWhileTheBaseUrlStaysOld() throws Exception {
+        Key oldKey = register(OLD_ORIGIN);
+        current = settings(NEW, Set.of(OLD_ORIGIN, NEW_ORIGIN), OLD);
+        assertEquals(OLD, options(service.startAssertion(USER, NEW)).get("rpId").asText(), "the new host asks for the old passkey while it is the only one");
+        assertEquals(OLD, options(service.startAssertion(USER, OLD)).get("rpId").asText());
+        Key fromOldHost = register(OLD_ORIGIN);
+        assertEquals(NEW, store.rows.get(1).get("getRpId"), "a passkey registered on the old host belongs to the new ID");
+        assertTrue(login(oldKey, OLD, OLD_ORIGIN), "the old passkey keeps working on the old host");
+        assertTrue(login(oldKey, OLD, NEW_ORIGIN), "and from the new origin");
+        assertTrue(login(fromOldHost, NEW, NEW_ORIGIN), "the new passkey works on the new host");
+        assertTrue(login(fromOldHost, NEW, OLD_ORIGIN), "and from the old origin");
+    }
+
+    @Test
+    void anAssertionTellsWhetherItAskedForAnOlderId() throws Exception {
+        Key oldKey = register(OLD_ORIGIN);
+        assertNull(service.olderRpId(service.startAssertion(USER, OLD)), "default settings: nothing is older");
+        assertFalse(service.hasCurrentPasskey("JIRAUSER2"));
+        assertTrue(service.hasCurrentPasskey(USER));
+        current = settings(NEW, Set.of(OLD_ORIGIN, NEW_ORIGIN), OLD);
+        String request = service.startAssertion(USER, OLD);
+        assertTrue(service.finishAssertion(USER, request, oldKey.assertion(request, OLD_ORIGIN)));
+        assertEquals(OLD, service.olderRpId(request));
+        assertFalse(service.hasCurrentPasskey(USER), "only a passkey of the old ID");
+        Key newKey = register(NEW_ORIGIN);
+        assertTrue(service.hasCurrentPasskey(USER));
+        String newRequest = service.startAssertion(USER, NEW);
+        assertTrue(service.finishAssertion(USER, newRequest, newKey.assertion(newRequest, NEW_ORIGIN)));
+        assertNull(service.olderRpId(newRequest), "a passkey of the current ID");
+        assertEquals(OLD, service.olderRpId(service.startAssertion(USER, OLD)), "the old host still asks for the old one");
+    }
+
+    @Test
+    void aRowWithoutStoredIdCountsAsOlderOnlyWithTheLegacySetting() throws Exception {
+        register(OLD_ORIGIN);
+        store.rows.get(0).put("getRpId", null);
+        baseUrl = NEW_ORIGIN;
+        current = settings("", Set.of(OLD_ORIGIN, NEW_ORIGIN), OLD);
+        assertEquals(OLD, service.olderRpId(service.startAssertion(USER, NEW)));
+        assertEquals(OLD, service.effectiveRpId(store.passkeys(USER).get(0)));
+    }
+
     private static MfaSettings settings(String rpId, Set<String> related, String legacyRpId) {
         return new MfaSettings(true, Set.of(), Set.of(), Set.of(), 14, MfaSettings.BasicAuthPolicy.BLOCK, Set.of(), rpId, related, legacyRpId,
                 "Jira", 5, 15);

@@ -4,6 +4,9 @@ import com.atlassian.jira.component.ComponentAccessor;
 import com.atlassian.jira.util.I18nHelper;
 
 import java.text.MessageFormat;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.Locale;
 import java.util.function.UnaryOperator;
 
@@ -43,6 +46,12 @@ final class Messages {
     String lang() {
         String l = locale.getLanguage();
         return LANGUAGES.contains(l) ? l : "en";
+    }
+
+    /** A date in the long form of the page language, for example "31. Dezember 2026" or "December 31, 2026". */
+    String date(LocalDate date) {
+        // no line break inside the date
+        return DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(Locale.forLanguageTag(lang())).format(date).replace(' ', '\u00a0');
     }
 
     /** Plain text of {@code PREFIX + key}, arguments inserted; the key itself if it is missing. */

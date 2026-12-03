@@ -68,6 +68,7 @@ public class SettingsStore {
                 str(ps, "rpId", d.rpId),
                 relatedOrigins(str(ps, "relatedOrigins", "")),
                 str(ps, "legacyRpId", d.legacyRpId),
+                noticeDeadline(str(ps, "noticeDeadline", d.noticeDeadline)),
                 str(ps, "issuer", d.issuer),
                 integer(ps, "maxFailures", d.maxFailures),
                 integer(ps, "lockoutMinutes", d.lockoutMinutes));
@@ -85,6 +86,7 @@ public class SettingsStore {
         ps.put(NS + "rpId", s.rpId);
         ps.put(NS + "relatedOrigins", MfaSettings.formatList(s.relatedOrigins));
         ps.put(NS + "legacyRpId", s.legacyRpId);
+        ps.put(NS + "noticeDeadline", s.noticeDeadline);
         ps.put(NS + "issuer", s.issuer);
         ps.put(NS + "maxFailures", Integer.toString(s.maxFailures));
         ps.put(NS + "lockoutMinutes", Integer.toString(s.lockoutMinutes));
@@ -103,6 +105,16 @@ public class SettingsStore {
             }
         }
         return out;
+    }
+
+    /** Validated when saved; a value that no longer parses means no notice rather than an error on every sign-in. */
+    private static String noticeDeadline(String stored) {
+        try {
+            return RelyingParties.noticeDeadline(stored);
+        } catch (RelyingParties.InvalidSettingException e) {
+            LOG.error("ignoring the stored notice deadline: {}", e.getMessage());
+            return "";
+        }
     }
 
     private static String str(PluginSettings ps, String key, String def) {

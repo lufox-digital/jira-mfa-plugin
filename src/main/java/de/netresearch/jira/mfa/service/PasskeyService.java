@@ -70,7 +70,8 @@ public class PasskeyService {
         return RelyingParties.allowedOrigins(env.baseUrl(), settings.get().relatedOrigins);
     }
 
-    private String effectiveRpId(MfaPasskey p) {
+    /** The relying party ID a stored passkey belongs to. */
+    public String effectiveRpId(MfaPasskey p) {
         return RelyingParties.effectiveRpId(p.getRpId(), settings.get().legacyRpId, rpId());
     }
 
@@ -179,6 +180,21 @@ public class PasskeyService {
         } catch (IOException | RuntimeException e) {
             return null;
         }
+    }
+
+    /**
+     * The relying party ID a stored assertion request asked for, if it is not the
+     * current one (a passkey of an older ID); otherwise null.
+     */
+    public String olderRpId(String storedRequest) throws IOException {
+        String asked = AssertionRequest.fromJson(storedRequest).getPublicKeyCredentialRequestOptions().getRpId();
+        return asked == null || asked.equals(rpId()) ? null : asked;
+    }
+
+    /** True if the user has a passkey of the current relying party ID. */
+    public boolean hasCurrentPasskey(String userKey) {
+        String current = rpId();
+        return store.passkeys(userKey).stream().anyMatch(p -> current.equals(effectiveRpId(p)));
     }
 
     /** Verifies an assertion for {@code userKey}; returns true on success. */
