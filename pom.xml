@@ -12,8 +12,8 @@
   <name>Netresearch Jira MFA</name>
   <description>Mandatory second factor (TOTP and passkeys) for browser logins on Jira Server 9.12.</description>
   <organization>
-    <name>Netresearch DTT GmbH</name>
-    <url>https://www.netresearch.de/</url>
+    <name>Lufox Digital GmbH</name>
+    <url>https://www.lufox.de/</url>
   </organization>
   <licenses>
     <license>
