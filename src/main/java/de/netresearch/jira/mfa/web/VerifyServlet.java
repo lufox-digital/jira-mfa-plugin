@@ -46,7 +46,9 @@ public class VerifyServlet extends MfaServletSupport {
             resp.sendRedirect(takeReturnUrl(req));
             return;
         }
-        MfaService.VerifyOutcome outcome = mfa.verifySecondStep(u, req.getParameter("code"), req.getRemoteAddr());
+        MfaService.VerifyOutcome outcome = mfa.allowRequest(req.getRemoteAddr())
+                ? mfa.verifySecondStep(u, req.getParameter("code"), req.getRemoteAddr())
+                : MfaService.VerifyOutcome.LOCKED;
         if (outcome == MfaService.VerifyOutcome.OK) {
             String target = takeReturnUrl(req);
             mfa.markVerified(req, u);
@@ -61,7 +63,7 @@ public class VerifyServlet extends MfaServletSupport {
     private void render(HttpServletRequest req, HttpServletResponse resp, ApplicationUser u, String errorKey,
                         boolean viaRecovery) throws IOException {
         Messages m = Messages.forCurrentUser();
-        Instant locked = mfa.lockedUntil(u);
+        Instant locked = mfa.lockedUntil(u, req.getRemoteAddr());
         boolean hasTotp = mfa.hasTotp(u.getKey());
         boolean hasPasskey = !mfa.store().passkeys(u.getKey()).isEmpty();
         StringBuilder b = new StringBuilder();
