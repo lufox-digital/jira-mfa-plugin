@@ -46,6 +46,10 @@ public class MfaService {
 
     public enum VerifyOutcome { OK, WRONG, LOCKED }
 
+    private static final String ACCOUNT_PREFIX = "user:";
+    private static final String ADDRESS_PREFIX = "ip:";
+    private static final int REQUESTS_PER_MINUTE = 120;
+
     private final MfaStore store;
     private final SettingsStore settings;
     private final JiraEnvironment env;
@@ -56,8 +60,7 @@ public class MfaService {
     private final SecureRandom random = new SecureRandom();
     private final Clock clock = Clock.systemUTC();
     private volatile SecretCipher cipher;
-    private volatile AttemptLimiter limiter;
-    private volatile String limiterConfig = "";
+    private final AttemptLimiter addresses;
     /** user key -> {factors changed, reset at, cached at}; dropped on every local change */
     private final Map<String, long[]> factorsChanged = new ConcurrentHashMap<>();
 
@@ -68,6 +71,8 @@ public class MfaService {
         this.env = env;
         this.audit = audit;
         this.passkeys = passkeys;
+        Duration minute = Duration.ofMinutes(1);
+        addresses = new AttemptLimiter(REQUESTS_PER_MINUTE, minute, minute, clock, store, minute);
     }
 
     public MfaSettings settings() {
@@ -93,22 +98,13 @@ public class MfaService {
 
     private AttemptLimiter limiter() {
         MfaSettings s = settings.get();
-        String cfg = s.maxFailures + "/" + s.lockoutMinutes;
-        if (limiter == null || !cfg.equals(limiterConfig)) {
-            synchronized (this) {
-                if (limiter == null) {
-                    limiter = new AttemptLimiter(s.maxFailures, Duration.ofMinutes(s.lockoutMinutes),
-                            Duration.ofMinutes(s.lockoutMinutes), clock);
-                    limiterConfig = cfg;
-                } else if (!cfg.equals(limiterConfig)) {
-                    // keep running lockouts: a settings change must not lift them
-                    limiter = limiter.reconfigured(s.maxFailures, Duration.ofMinutes(s.lockoutMinutes),
-                            Duration.ofMinutes(s.lockoutMinutes));
-                    limiterConfig = cfg;
-                }
-            }
-        }
-        return limiter;
+        Duration window = Duration.ofMinutes(s.lockoutMinutes);
+        return new AttemptLimiter(s.maxFailures, window, window, clock, store);
+    }
+
+    /** Count every request, even options and successful attempts. Only trust the servlet container. */
+    public boolean allowRequest(String remoteAddr) {
+        return addresses.tryBegin(ADDRESS_PREFIX + remoteAddr) != AttemptLimiter.Admission.REFUSED;
     }
 
     // ---- state ------------------------------------------------------------
@@ -398,7 +394,16 @@ public class MfaService {
     }
 
     public Instant lockedUntil(ApplicationUser user) {
-        return limiter().lockedUntil(user.getKey());
+        return limiter().lockedUntil(ACCOUNT_PREFIX + user.getKey());
+    }
+
+    public Instant lockedUntil(ApplicationUser user, String remoteAddr) {
+        Instant account = lockedUntil(user);
+        Instant address = addresses.lockedUntil(ADDRESS_PREFIX + remoteAddr);
+        if (account == null) {
+            return address;
+        }
+        return address != null && address.isAfter(account) ? address : account;
     }
 
     /** Verifies a TOTP code or, failing that, a recovery code. Counts failures. */
@@ -410,13 +415,13 @@ public class MfaService {
         }
         if (input != null && !input.trim().isEmpty()) {
             if (verifyTotp(user, input)) {
-                limiter().recordSuccess(key);
+                limiter().recordSuccess(ACCOUNT_PREFIX + key);
                 audit.log(AuditLogger.Action.SECOND_STEP_SUCCEEDED, user, Map.of("method", "totp", "remote address", nz(remoteAddr)));
                 return VerifyOutcome.OK;
             }
             if (consumeRecoveryCode(user, input)) {
-                limiter().recordSuccess(key);
-                audit.log(AuditLogger.Action.RECOVERY_CODE_USED, user, Map.of("remaining", Integer.toString(remainingRecoveryCodes(key)),
+                limiter().recordSuccess(ACCOUNT_PREFIX + key);
+                audit.log(AuditLogger.Action.RECOVERY_CODE_USED, user, Map.of("remaining", remainingForAudit(key),
                         "remote address", nz(remoteAddr)));
                 return VerifyOutcome.OK;
             }
@@ -430,7 +435,7 @@ public class MfaService {
      * {@code REFUSED}, and finish with {@link #attemptFailed} or a success.
      */
     public AttemptLimiter.Admission beginAttempt(ApplicationUser user) {
-        return limiter().tryBegin(user.getKey());
+        return limiter().tryBegin(ACCOUNT_PREFIX + user.getKey());
     }
 
     /** Logs a failed attempt that {@link #beginAttempt} already counted. */
@@ -444,7 +449,7 @@ public class MfaService {
     }
 
     public void recordPasskeySuccess(ApplicationUser user, String remoteAddr) {
-        limiter().recordSuccess(user.getKey());
+        limiter().recordSuccess(ACCOUNT_PREFIX + user.getKey());
         audit.log(AuditLogger.Action.SECOND_STEP_SUCCEEDED, user, Map.of("method", "passkey", "remote address", nz(remoteAddr)));
     }
 
@@ -471,6 +476,17 @@ public class MfaService {
         }
         store.setTotpLastStep(user.getKey(), step.getAsLong());
         return true;
+    }
+
+    private String remainingForAudit(String key) {
+        try {
+            return Integer.toString(remainingRecoveryCodes(key));
+        } catch (RuntimeException e) {
+            // The one-time credential has already been consumed. Audit metadata is best effort.
+            LOG.warn("Could not count remaining recovery codes after successful verification ({})",
+                    e.getClass().getSimpleName());
+            return "unknown";
+        }
     }
 
     private boolean consumeRecoveryCode(ApplicationUser user, String input) {
@@ -550,7 +566,7 @@ public class MfaService {
         store.resetUser(target.getKey(), now);
         clearRememberMeTokens(target);
         factorsChanged.remove(target.getKey());
-        limiter().reset(target.getKey());
+        limiter().reset(ACCOUNT_PREFIX + target.getKey());
         audit.log(AuditLogger.Action.ADMIN_RESET, target, Map.of("administrator", admin.getUsername()));
     }
 

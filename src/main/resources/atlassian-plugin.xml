@@ -11,6 +11,7 @@
 
     <ao key="ao-module" namespace="NRMFA">
         <description>MFA state: users, passkeys, recovery codes</description>
+        <entity>de.netresearch.jira.mfa.ao.MfaAttempt</entity>
         <entity>de.netresearch.jira.mfa.ao.MfaUser</entity>
         <entity>de.netresearch.jira.mfa.ao.MfaPasskey</entity>
         <entity>de.netresearch.jira.mfa.ao.MfaRecoveryCode</entity>
