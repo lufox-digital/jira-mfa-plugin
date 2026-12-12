@@ -395,6 +395,12 @@ try {
   const creds = await cdp.send('WebAuthn.getCredentials', { authenticatorId });
   assert(creds.credentials.length === 1, 'the virtual authenticator holds one credential');
   await shot(page, 'e2e-08-passkey');
+  const passkeyRow = page.locator('#passkey-card tbody tr');
+  assert(await passkeyRow.getByText('Never', { exact: true }).count() === 1, 'a new passkey has never been used');
+  await passkeyRow.locator('summary').click();
+  await passkeyRow.locator('input[name=label]').fill('Work key');
+  await Promise.all([page.waitForNavigation(), passkeyRow.getByRole('button', { name: 'Save' }).click()]);
+  assert(await page.getByText('Passkey renamed.').count() === 1, 'bob renames the passkey');
   // log out, keep the authenticator (same page/target), log in again
   await ctx.clearCookies();
   const bobPages = [];
@@ -408,6 +414,9 @@ try {
   assert(inJira(page), 'the passkey prompt opens by itself and completes the login without a click');
   const after = await cdp.send('WebAuthn.getCredentials', { authenticatorId });
   assert(after.credentials[0].signCount >= 1, 'the authenticator signed (sign count advanced)');
+  await page.goto(BASE + '/plugins/servlet/mfa/setup');
+  assert(await passkeyRow.getByText('Work key').count() >= 1
+    && await passkeyRow.locator('td').nth(2).innerText() !== 'Never', 'the new name and last use persist across login');
   // two open verify pages: the second page's request must not invalidate the first one's
   await ctx.clearCookies();
   await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: false });
@@ -965,7 +974,7 @@ try {
   if (a.status === 200) {
     const actions = a.json().entities.map((e) => e.type && e.type.actionI18nKey).filter(Boolean);
     for (const want of ['totp_enrolled', 'second_step_succeeded', 'second_step_failed', 'recovery_code_used',
-      'locked_out', 'admin_reset', 'passkey_registered', 'basic_auth_rejected'].map((k) => 'de.netresearch.jira.mfa.audit.' + k)) {
+      'locked_out', 'admin_reset', 'passkey_registered', 'passkey_renamed', 'basic_auth_rejected'].map((k) => 'de.netresearch.jira.mfa.audit.' + k)) {
       assert(actions.includes(want), 'audit log has "' + want + '"');
     }
   } else {

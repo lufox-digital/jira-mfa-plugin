@@ -52,6 +52,7 @@ public final class Html {
             ".codes{font-family:ui-monospace,monospace;font-size:1.1rem;columns:2;list-style:none;padding:0}",
             "code{font-family:ui-monospace,monospace;word-break:break-all}",
             ".qr{background:#fff;padding:8px;display:inline-block;border-radius:4px}",
+            ".passkey-list{overflow-x:auto}.passkey-list td:first-child{min-width:9rem;overflow-wrap:anywhere}.passkey-list details{margin-top:.25rem}",
             "table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.4rem;border-bottom:1px solid var(--line)}",
             ".inline{display:inline}.inline button{margin-top:0}",
             "fieldset{border:1px solid var(--line);border-radius:4px;margin:1rem 0;padding:0 1rem 1rem}legend{font-weight:600;padding:0 .25rem}",
