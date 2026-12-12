@@ -59,7 +59,7 @@ public class AdminServlet extends MfaServletSupport {
                         Integer.parseInt(req.getParameter("graceDays").trim()),
                         MfaSettings.BasicAuthPolicy.valueOf(req.getParameter("basicAuthPolicy")),
                         MfaSettings.parseList(req.getParameter("basicAuthAllowedUsers")),
-                        req.getParameter("rpId"),
+                        RelyingParties.relyingPartyId(req.getParameter("rpId")),
                         RelyingParties.relatedOrigins(MfaSettings.parseList(req.getParameter("relatedOrigins"))),
                         RelyingParties.relyingPartyId(req.getParameter("legacyRpId")),
                         RelyingParties.noticeDeadline(req.getParameter("noticeDeadline")),
