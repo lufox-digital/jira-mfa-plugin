@@ -28,6 +28,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The passkey settings on the administration page: one group, the ID of new passkeys first. */
@@ -47,14 +48,25 @@ class AdminServletTest {
         return type == String.class ? "text" : proxy(type, (p, m, a) -> texts(m.getReturnType()));
     }
 
+    private MfaSettings saved;
+
     private String page() {
+        return page(Map.of());
+    }
+
+    private String save(String id) {
+        return page(Map.of("action", "save", "csrf", "token", "rpId", id, "graceDays", "14",
+                "basicAuthPolicy", "BLOCK", "maxFailures", "5", "lockoutMinutes", "15"));
+    }
+
+    private String page(Map<String, String> parameters) {
         // switched off, so the administrator needs no second step here
         MfaSettings s = new MfaSettings(false, Set.of(), Set.of(), Set.of(), 14, MfaSettings.BasicAuthPolicy.BLOCK, Set.of(), rpId,
                 Set.of("https://jira.example.org"), "jira.example.com", "2026-12-31", "Jira", 5, 15);
         SettingsStore settings = new SettingsStore(null) {
             @Override
             public MfaSettings get() {
-                return s;
+                return saved == null ? s : saved;
             }
         };
         ApplicationUser admin = proxy(ApplicationUser.class, (p, m, a) -> "isActive".equals(m.getName()) ? (Object) true : "admin");
@@ -78,9 +90,15 @@ class AdminServletTest {
         MfaStore store = new MfaStore(proxy(ActiveObjects.class, (p, m, a) -> {
             throw new AssertionError("no query expected: " + m.getName());
         }));
-        MfaService mfa = new MfaService(store, settings, env, null, new PasskeyService(store, settings, env));
+        MfaService mfa = new MfaService(store, settings, env, null, new PasskeyService(store, settings, env)) {
+            @Override
+            public void saveSettings(ApplicationUser actor, MfaSettings value) {
+                saved = value;
+            }
+        };
         WebSudoManager webSudo = proxy(WebSudoManager.class, (p, m, a) -> m.getReturnType() == boolean.class ? (Object) true : null);
         Map<String, Object> attributes = new HashMap<>();
+        attributes.put(MfaService.S_CSRF, "token");
         HttpSession session = proxy(HttpSession.class, (p, m, a) -> {
             switch (m.getName()) {
                 case "getAttribute": return attributes.get(a[0]);
@@ -89,13 +107,40 @@ class AdminServletTest {
             }
         });
         HttpServletRequest req = proxy(HttpServletRequest.class, (p, m, a) -> "getContextPath".equals(m.getName()) ? ""
-                : "getSession".equals(m.getName()) ? session : null);
+                : "getSession".equals(m.getName()) ? session : "getParameter".equals(m.getName()) ? parameters.get(a[0]) : null);
         StringWriter out = new StringWriter();
         PrintWriter writer = new PrintWriter(out);
         HttpServletResponse resp = proxy(HttpServletResponse.class, (p, m, a) -> "getWriter".equals(m.getName()) ? writer : null);
-        new AdminServlet(mfa, webSudo).doGet(req, resp);
+        AdminServlet servlet = new AdminServlet(mfa, webSudo);
+        if (parameters.isEmpty()) {
+            servlet.doGet(req, resp);
+        } else {
+            servlet.doPost(req, resp);
+        }
         writer.flush();
         return out.toString();
+    }
+
+    @Test
+    void aUrlAsTheIdOfNewPasskeysPreventsSavingSettings() {
+        String page = save("https://Jira.example.com");
+        assertNull(saved);
+        assertTrue(page.contains(Html.esc("Settings not saved: \"https://Jira.example.com\" is not a valid relying party ID."
+                + " Enter a host name without scheme and port.")));
+    }
+
+    @Test
+    void theIdOfNewPasskeysIsSavedInLowerCase() {
+        assertTrue(save(" Jira.Example.ORG ").contains("Settings saved."));
+        assertEquals("jira.example.org", saved.rpId);
+    }
+
+    @Test
+    void clearingTheIdOfNewPasskeysRestoresTheBaseUrlHost() {
+        rpId = "jira.example.org";
+        String page = save("  ");
+        assertEquals("", saved.rpId);
+        assertTrue(group(page).contains("<code id=\"rpId-current-value\">jira.example.com</code>"));
     }
 
     private static String group(String page) {
