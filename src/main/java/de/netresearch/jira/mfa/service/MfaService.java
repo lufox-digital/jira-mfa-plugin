@@ -520,6 +520,19 @@ public class MfaService {
         audit.log(AuditLogger.Action.PASSKEY_REGISTERED, user, Map.of("label", nz(label)));
     }
 
+    /** A label change leaves the credential and verified sessions intact. */
+    public boolean renamePasskey(ApplicationUser user, int id, String name) {
+        if (id <= 0 || name == null || name.length() > 60 || name.isBlank()
+                || name.chars().anyMatch(Character::isISOControl)) {
+            return false;
+        }
+        if (!store.renamePasskey(user.getKey(), id, name.strip())) {
+            return false;
+        }
+        audit.log(AuditLogger.Action.PASSKEY_RENAMED, user, Map.of("id", Integer.toString(id)));
+        return true;
+    }
+
     /** Removes one of the user's passkeys; other verified sessions of the user must verify again. */
     public boolean removePasskey(ApplicationUser user, int id, HttpServletRequest req) {
         boolean removed = store.deletePasskey(user.getKey(), id);

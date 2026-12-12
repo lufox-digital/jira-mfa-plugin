@@ -54,6 +54,11 @@ final class Messages {
         return DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(Locale.forLanguageTag(lang())).format(date).replace(' ', '\u00a0');
     }
 
+    /** Compact dates for the passkey table, respecting regional date order. */
+    String tableDate(LocalDate date) {
+        return DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).format(date);
+    }
+
     /** Plain text of {@code PREFIX + key}, arguments inserted; the key itself if it is missing. */
     String text(String key, Object... args) {
         String t = templates.apply(PREFIX + key);
