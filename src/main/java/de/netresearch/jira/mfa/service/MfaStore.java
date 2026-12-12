@@ -2,24 +2,34 @@ package de.netresearch.jira.mfa.service;
 
 import com.atlassian.activeobjects.external.ActiveObjects;
 import com.atlassian.plugin.spring.scanner.annotation.imports.ComponentImport;
+import de.netresearch.jira.mfa.ao.MfaAttempt;
 import de.netresearch.jira.mfa.ao.MfaPasskey;
 import de.netresearch.jira.mfa.ao.MfaRecoveryCode;
 import de.netresearch.jira.mfa.ao.MfaUser;
+import de.netresearch.jira.mfa.core.AttemptLimiter;
+import de.netresearch.jira.mfa.core.AttemptLimiter.Snapshot;
 import net.java.ao.DBParam;
 import net.java.ao.Query;
+import org.apache.commons.codec.binary.Hex;
 
 import javax.inject.Inject;
 import javax.inject.Named;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 
 /** Active Objects persistence for MFA state. */
 @Named
-public class MfaStore {
+public class MfaStore implements AttemptLimiter.Store {
+    private final AtomicLong nextCleanup = new AtomicLong();
     private static final String USER_KEY = "USER_KEY";
     private static final String BY_USER = USER_KEY + " = ?";
     private final ActiveObjects ao;
@@ -27,6 +37,72 @@ public class MfaStore {
     @Inject
     public MfaStore(@ComponentImport ActiveObjects ao) {
         this.ao = ao;
+    }
+
+    // Fixed-width, case-sensitive identity even on databases with case-insensitive collations.
+    private static String bucket(String key) {
+        try {
+            return Hex.encodeHexString(MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public Snapshot read(String key) {
+        MfaAttempt[] rows = ao.find(MfaAttempt.class, Query.select().where("BUCKET_KEY = ?", bucket(key)));
+        if (rows.length == 0) {
+            return null;
+        }
+        MfaAttempt row = rows[0];
+        List<Long> times = new ArrayList<>();
+        if (row.getLockedUntil() == 0) {
+            for (String value : row.getAttempts().split(",")) {
+                times.add(Long.parseLong(value));
+            }
+        }
+        return new Snapshot(row.getID(), times, row.getLockedUntil(), row.getExpiresAt());
+    }
+
+    @Override
+    public boolean replace(String key, Snapshot previous, Snapshot next) {
+        long now = System.currentTimeMillis();
+        long due = nextCleanup.get();
+        if (now >= due && nextCleanup.compareAndSet(due, now + 60_000)) {
+            ao.executeInTransaction(() -> ao.deleteWithSQL(MfaAttempt.class, "EXPIRES_AT <= ?", now));
+        }
+        String id = bucket(key);
+        String times = next.attempts.stream().map(Object::toString).collect(Collectors.joining(","));
+        try {
+            return ao.executeInTransaction(() -> {
+                // A stale writer can never delete a newer window. The unique bucket key
+                // also serializes two nodes creating the first window at the same time.
+                if (previous != null && ao.deleteWithSQL(MfaAttempt.class, "ID = ?", previous.version) != 1) {
+                    return false;
+                }
+                ao.create(MfaAttempt.class, new DBParam("BUCKET_KEY", id), new DBParam("ATTEMPTS", times),
+                        new DBParam("LOCKED_UNTIL", next.lockedUntil), new DBParam("EXPIRES_AT", next.expiresAt));
+                return true;
+            });
+        } catch (RuntimeException e) {
+            // PostgreSQL aborts a transaction on unique conflict. Read the winner only after rollback.
+            if (previous == null && read(key) != null) {
+                return false;
+            }
+            throw e;
+        }
+    }
+
+    @Override
+    public void clear(String key) {
+        for (int retry = 0; retry < 16; retry++) {
+            Snapshot current = read(key);
+            if (current == null || ao.executeInTransaction(() ->
+                    ao.deleteWithSQL(MfaAttempt.class, "ID = ?", current.version)) == 1) {
+                return;
+            }
+        }
+        throw new IllegalStateException("Could not clear the MFA attempt window");
     }
 
     public Optional<MfaUser> findUser(String userKey) {

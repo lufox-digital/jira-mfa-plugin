@@ -57,6 +57,12 @@ public class WebAuthnServlet extends MfaServletSupport {
         Requirement r = mfa.requirement(u);
         PasskeyService pk = mfa.passkeys();
         try {
+            if (("/webauthn/register/options".equals(path) || "/webauthn/register/finish".equals(path)
+                    || "/webauthn/authenticate/options".equals(path) || "/webauthn/authenticate/finish".equals(path))
+                    && !mfa.allowRequest(req.getRemoteAddr())) {
+                json(resp, 429, "{\"error\":\"locked\"}");
+                return;
+            }
             switch (path) {
                 case "/webauthn/register/options":
                     if (r == Requirement.VERIFY && !mfa.isVerified(session, u)) {

@@ -1,6 +1,9 @@
 package de.netresearch.jira.mfa.core;
 
 import de.netresearch.jira.mfa.core.AttemptLimiter.Admission;
+import de.netresearch.jira.mfa.core.AttemptLimiter.Snapshot;
+import de.netresearch.jira.mfa.service.MfaService;
+import de.netresearch.jira.mfa.service.MfaStore;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -9,7 +12,9 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -17,7 +22,9 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -41,8 +48,66 @@ class AttemptLimiterTest {
         }
     }
 
+    // Reads and writes are separate so concurrent nodes can race on the same version.
+    private static final class SharedStore extends MfaStore {
+        private final Map<String, Snapshot> rows = new HashMap<>();
+        private int version;
+
+        SharedStore() {
+            super(null);
+        }
+
+        @Override
+        public synchronized Snapshot read(String key) {
+            return rows.get(key);
+        }
+
+        @Override
+        public synchronized boolean replace(String key, Snapshot previous, Snapshot next) {
+            if (rows.get(key) != previous) {
+                return false;
+            }
+            rows.put(key, new Snapshot(++version, next.attempts, next.lockedUntil, next.expiresAt));
+            return true;
+        }
+
+        @Override
+        public synchronized void clear(String key) {
+            rows.remove(key);
+        }
+    }
+
     private final MutableClock clock = new MutableClock();
-    private final AttemptLimiter limiter = new AttemptLimiter(3, Duration.ofMinutes(15), Duration.ofMinutes(10), clock);
+    private final SharedStore store = new SharedStore();
+    private final AttemptLimiter limiter = node();
+
+    private AttemptLimiter node() {
+        return new AttemptLimiter(3, Duration.ofMinutes(15), Duration.ofMinutes(10), clock, store);
+    }
+
+    @Test
+    void countsAndLocksSurviveRestartAndClearAcrossNodes() {
+        assertEquals(Admission.ADMITTED, node().tryBegin("u"));
+        assertEquals(Admission.ADMITTED, limiter.tryBegin("u"));
+        assertEquals(Admission.ADMITTED_LAST, node().tryBegin("u"));
+        assertEquals(limiter.lockedUntil("u"), node().lockedUntil("u"));
+        assertEquals(Admission.REFUSED, node().tryBegin("u"));
+        node().reset("u");
+        assertNull(limiter.lockedUntil("u"));
+    }
+
+    @Test
+    void addressBudgetIsSharedAndIndependentOfAccountResets() {
+        MfaService first = new MfaService(store, null, null, null, null);
+        MfaService second = new MfaService(store, null, null, null, null);
+        for (int i = 0; i < 120; i++) {
+            assertTrue((i % 2 == 0 ? first : second).allowRequest("192.0.2.1"));
+        }
+        limiter.reset("user:192.0.2.1");
+        assertFalse(first.allowRequest("192.0.2.1"));
+        assertFalse(second.allowRequest("192.0.2.1"));
+        assertTrue(second.allowRequest("192.0.2.2"));
+    }
 
     @Test
     void locksAfterMaxAttemptsAndUnlocksAfterLockout() {
@@ -102,7 +167,7 @@ class AttemptLimiterTest {
             for (int i = 0; i < threads; i++) {
                 results.add(pool.submit(() -> {
                     start.await();
-                    return limiter.tryBegin("u");
+                    return node().tryBegin("u");
                 }));
             }
             start.countDown();
@@ -124,13 +189,13 @@ class AttemptLimiterTest {
             limiter.tryBegin("u");
         }
         limiter.tryBegin("v");
-        AttemptLimiter changed = limiter.reconfigured(2, Duration.ofMinutes(15), Duration.ofMinutes(30));
+        AttemptLimiter changed = new AttemptLimiter(2, Duration.ofMinutes(15), Duration.ofMinutes(30), clock, store);
         assertEquals(Admission.REFUSED, changed.tryBegin("u"), "the lockout survives a settings change");
         assertEquals(Admission.ADMITTED_LAST, changed.tryBegin("v"), "v's earlier attempt still counts, against the new limit");
     }
 
     @Test
     void rejectsNonsenseConfiguration() {
-        assertThrows(IllegalArgumentException.class, () -> new AttemptLimiter(0, Duration.ofMinutes(1), Duration.ofMinutes(1), clock));
+        assertThrows(IllegalArgumentException.class, () -> new AttemptLimiter(0, Duration.ofMinutes(1), Duration.ofMinutes(1), clock, store));
     }
 }
