@@ -152,10 +152,27 @@ public class MfaStore {
         });
     }
 
+    private MfaPasskey ownedPasskey(String userKey, int id) {
+        MfaPasskey p = ao.get(MfaPasskey.class, id);
+        return p != null && userKey.equals(p.getUserKey()) ? p : null;
+    }
+
+    public boolean renamePasskey(String userKey, int id, String label) {
+        return ao.executeInTransaction(() -> {
+            MfaPasskey p = ownedPasskey(userKey, id);
+            if (p == null) {
+                return false;
+            }
+            p.setLabel(label);
+            p.save();
+            return true;
+        });
+    }
+
     public boolean deletePasskey(String userKey, int id) {
         return ao.executeInTransaction(() -> {
-            MfaPasskey p = ao.get(MfaPasskey.class, id);
-            if (p == null || !userKey.equals(p.getUserKey())) {
+            MfaPasskey p = ownedPasskey(userKey, id);
+            if (p == null) {
                 return false;
             }
             ao.delete(p);

@@ -31,6 +31,7 @@ public class AuditLogger {
         TOTP_ENROLLED("TOTP enrolled"),
         TOTP_REMOVED("TOTP removed"),
         PASSKEY_REGISTERED("Passkey registered"),
+        PASSKEY_RENAMED("Passkey renamed"),
         PASSKEY_REMOVED("Passkey removed"),
         RECOVERY_CODES_GENERATED("Recovery codes generated"),
         RECOVERY_CODE_USED("Recovery code used"),

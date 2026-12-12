@@ -105,6 +105,12 @@ public class SetupServlet extends MfaServletSupport {
             } else {
                 error = "setup.lastFactor";
             }
+        } else if ("passkey-rename".equals(action)) {
+            if (mfa.renamePasskey(u, parseId(req.getParameter("id")), req.getParameter("label"))) {
+                message = "setup.passkey.renamed";
+            } else {
+                error = "setup.passkey.renameFailed";
+            }
         } else if ("passkey-remove".equals(action)) {
             if (canRemove(u, false)) {
                 message = mfa.removePasskey(u, parseId(req.getParameter("id")), req) ? "setup.passkey.removed" : null;
@@ -240,20 +246,16 @@ public class SetupServlet extends MfaServletSupport {
             String current = mfa.passkeys().rpId();
             boolean showRpId = !mfa.settings().noticeDeadline.isEmpty()
                     && passkeys.stream().anyMatch(p -> !current.equals(mfa.passkeys().effectiveRpId(p)));
-            b.append("<table><thead><tr><th scope=\"col\">").append(m.html("setup.passkey.colName"))
+            b.append("<div class=\"passkey-list\"><table><thead><tr><th scope=\"col\">").append(m.html("setup.passkey.colName"))
                     .append(showRpId ? "</th><th scope=\"col\">" + m.html("setup.passkey.colRpId") : "")
                     .append("</th><th scope=\"col\">").append(m.html("setup.passkey.colAdded"))
+                    .append("</th><th scope=\"col\">").append(m.html("setup.passkey.colLastUsed"))
                     .append("</th><th scope=\"col\"><span class=\"muted\">").append(m.html("setup.passkey.colAction"))
                     .append("</span></th></tr></thead><tbody>");
             for (MfaPasskey p : passkeys) {
-                b.append("<tr><td>").append(Html.esc(p.getLabel())).append(TD_TD)
-                        .append(showRpId ? Html.esc(mfa.passkeys().effectiveRpId(p)) + TD_TD : "")
-                        .append(DATE.format(Instant.ofEpochMilli(p.getCreated()))).append(TD_TD)
-                        .append(postForm(req, "passkey-remove", "inline")).append(Html.hidden("id", Integer.toString(p.getID())))
-                        .append("<button type=\"submit\" class=\"secondary\" aria-label=\"").append(m.html("setup.passkey.removeLabel", p.getLabel()))
-                        .append("\">").append(m.html("setup.passkey.remove")).append("</button></form></td></tr>");
+                b.append(passkeyRow(req, m, p, showRpId));
             }
-            b.append("</tbody></table><p class=\"muted\">").append(m.html("setup.passkey.more")).append("</p>");
+            b.append("</tbody></table></div><p class=\"muted\">").append(m.html("setup.passkey.more")).append("</p>");
         }
         Map<String, String> data = new LinkedHashMap<>();
         data.put("options", ctx + SERVLET + "/webauthn/register/options");
@@ -270,6 +272,28 @@ public class SetupServlet extends MfaServletSupport {
                 .append("<button type=\"button\" id=\"passkey-add\"").append(focusAdd ? " autofocus" : "").append(">")
                 .append(m.html("setup.passkey.add")).append("</button>")
                 .append("<p class=\"error\" role=\"alert\" id=\"passkey-error\" hidden></p></div></div>").toString();
+    }
+
+    String passkeyRow(HttpServletRequest req, Messages m, MfaPasskey p, boolean showRpId) {
+        String id = Html.hidden("id", Integer.toString(p.getID()));
+        String label = p.getLabel();
+        long lastUsed = p.getLastUsed();
+        return "<tr><td>" + Html.esc(label)
+                + "<details><summary>" + m.html("setup.passkey.rename") + "</summary>"
+                + postForm(req, "passkey-rename", "") + id
+                + "<label>" + m.html("setup.passkey.newName", label)
+                + "<input type=\"text\" name=\"label\" required maxlength=\"60\" value=\"" + Html.esc(label) + "\"></label>"
+                + "<button type=\"submit\">" + m.html("setup.passkey.save") + "</button></form></details>" + TD_TD
+                + (showRpId ? Html.esc(mfa.passkeys().effectiveRpId(p)) + TD_TD : "")
+                + passkeyDate(m, p.getCreated()) + TD_TD
+                + (lastUsed == 0 ? m.html("setup.passkey.never") : passkeyDate(m, lastUsed)) + TD_TD
+                + postForm(req, "passkey-remove", "inline") + id
+                + "<button type=\"submit\" class=\"secondary\" aria-label=\"" + m.html("setup.passkey.removeLabel", label)
+                + "\">" + m.html("setup.passkey.remove") + "</button></form></td></tr>";
+    }
+
+    private static String passkeyDate(Messages m, long millis) {
+        return Html.esc(m.tableDate(Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()));
     }
 
     private String totpCard(HttpServletRequest req, Messages m) {
