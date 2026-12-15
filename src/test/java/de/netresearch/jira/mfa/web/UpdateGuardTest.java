@@ -2,7 +2,6 @@ package de.netresearch.jira.mfa.web;
 
 import com.atlassian.plugin.Plugin;
 import com.atlassian.plugin.event.PluginEventManager;
-import com.atlassian.plugin.event.events.PluginDisabledEvent;
 import com.atlassian.plugin.event.events.PluginEnabledEvent;
 import com.atlassian.plugin.event.events.PluginUpgradingEvent;
 import com.atlassian.plugin.impl.StaticPlugin;
@@ -87,7 +86,7 @@ class UpdateGuardTest {
     void holdsFromTheStartOfTheUpdateUntilTheNewVersionIsEnabled() {
         UpdateGuard g = guard();
         g.onUpgrading(new PluginUpgradingEvent(APP));
-        g.onDisabled(new PluginDisabledEvent(APP));
+        g.close();
         g.onEnabled(new PluginEnabledEvent(OTHER));
         assertEquals(List.of("register", "addFilterModule"), calls);
         g.onEnabled(new PluginEnabledEvent(APP));
@@ -124,10 +123,9 @@ class UpdateGuardTest {
     }
 
     @Test
-    void disablingTheAppHoldsNobody() {
+    void aGuardDestroyedWithoutAnUpdateHoldsNobodyAndStopsListening() {
         UpdateGuard g = guard();
-        g.onDisabled(new PluginDisabledEvent(OTHER));
-        g.onDisabled(new PluginDisabledEvent(APP));
+        g.close();
         assertEquals(List.of("register", "unregister"), calls);
     }
 

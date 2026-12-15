@@ -6,6 +6,7 @@ import de.netresearch.jira.mfa.core.VerifiedMark;
 import de.netresearch.jira.mfa.service.JiraEnvironment;
 import de.netresearch.jira.mfa.service.MfaService;
 import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
 
 import javax.servlet.ServletOutputStream;
 import javax.servlet.WriteListener;
@@ -16,7 +17,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintWriter;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,7 +44,11 @@ class HoldingFilterTest {
     private String user = "anna";
     private String method = "GET";
     private boolean recoveryAdmin;
+    private List<String> groups = List.of();
+    private final List<String> logged = new ArrayList<>();
     private long until = Long.MAX_VALUE;
+    private HoldingFilter filter;
+    private boolean reuse;
 
     private <T> T proxy(Class<T> type, java.lang.reflect.InvocationHandler h) {
         return type.cast(Proxy.newProxyInstance(HoldingFilterTest.class.getClassLoader(), new Class<?>[]{type}, h));
@@ -91,11 +98,22 @@ class HoldingFilterTest {
             public boolean isRecoveryAdmin(ApplicationUser u) {
                 return recoveryAdmin;
             }
+
+            @Override
+            public Collection<String> groups(ApplicationUser u) {
+                return groups;
+            }
         };
-        MfaSettings settings = new MfaSettings(true, Set.of(), Set.of(), Set.of(), 14, MfaSettings.BasicAuthPolicy.BLOCK,
+        MfaSettings settings = new MfaSettings(true, Set.of(), Set.of("exempt-group"), Set.of("monitor"), 14, MfaSettings.BasicAuthPolicy.BLOCK,
                 Set.of("robot"), "", Set.of(), "", "Jira", 5, 15);
+        if (filter == null || !reuse) {
+            filter = new HoldingFilter(env, settings, cutoffs, until, proxy(Logger.class, (p, m, a) -> {
+                logged.add(m.getName());
+                return null;
+            }));
+        }
         boolean[] passed = {false};
-        new HoldingFilter(env, settings, cutoffs, until).doFilter(req, resp, (rq, rs) -> passed[0] = true);
+        filter.doFilter(req, resp, (rq, rs) -> passed[0] = true);
         assertEquals(passed[0] ? null : 503, answer.get("setStatus"));
         return passed[0];
     }
@@ -201,8 +219,34 @@ class HoldingFilterTest {
     }
 
     @Test
-    void stopsHoldingWhenTheNewVersionDoesNotStart() throws Exception {
-        until = System.currentTimeMillis();
+    void passesExemptUsersWithBasicAndWithASession() throws Exception {
+        user = "monitor";
+        assertTrue(passes(PAGE), "exempt by name");
+        user = "anna";
+        groups = List.of("Exempt-Group");
+        assertTrue(passes(PAGE), "exempt by group");
+        sessionCreated = RESET - 1;
+        assertFalse(passes(PAGE), "an administrator's reset ends the session of an exempt user, too");
+        headers.put("Authorization", "Basic " + Base64.getEncoder().encodeToString("anna:x".getBytes(StandardCharsets.UTF_8)));
+        assertFalse(passes(PAGE), "a password nobody checked leaves it a request of the session");
+        attributes.put(MfaFilter.SERAPH_AUTH_STATUS, MfaFilter.SERAPH_LOGIN_SUCCESS);
+        assertTrue(passes(PAGE), "Basic needs no session");
+        cutoffs = null;
+        assertTrue(passes(PAGE), "Basic needs no session");
+        headers.clear();
+        sessionCreated = RESET;
+        assertFalse(passes(PAGE), "it is unknown whether the session had to end");
+    }
+
+    @Test
+    void stopsHoldingWhenTheNewVersionDoesNotStartAndSaysSoOnce() throws Exception {
+        reuse = true;
+        until = System.currentTimeMillis() + 200L;
+        assertFalse(passes(PAGE));
+        assertEquals(List.of(), logged);
+        Thread.sleep(250L);
         assertTrue(passes(PAGE));
+        assertTrue(passes(PAGE));
+        assertEquals(List.of("error"), logged);
     }
 }
