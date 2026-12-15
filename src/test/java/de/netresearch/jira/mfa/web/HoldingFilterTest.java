@@ -46,9 +46,9 @@ class HoldingFilterTest {
     private boolean recoveryAdmin;
     private List<String> groups = List.of();
     private final List<String> logged = new ArrayList<>();
-    private long until = Long.MAX_VALUE;
+    private static final long HOLD = 100L;
+    private long clock = Long.MAX_VALUE - 10L; // System.nanoTime() may overflow
     private HoldingFilter filter;
-    private boolean reuse;
 
     private <T> T proxy(Class<T> type, java.lang.reflect.InvocationHandler h) {
         return type.cast(Proxy.newProxyInstance(HoldingFilterTest.class.getClassLoader(), new Class<?>[]{type}, h));
@@ -106,8 +106,8 @@ class HoldingFilterTest {
         };
         MfaSettings settings = new MfaSettings(true, Set.of(), Set.of("exempt-group"), Set.of("monitor"), 14, MfaSettings.BasicAuthPolicy.BLOCK,
                 Set.of("robot"), "", Set.of(), "", "Jira", 5, 15);
-        if (filter == null || !reuse) {
-            filter = new HoldingFilter(env, settings, cutoffs, until, proxy(Logger.class, (p, m, a) -> {
+        if (filter == null) {
+            filter = new HoldingFilter(env, settings, cutoffs, HOLD, () -> clock, proxy(Logger.class, (p, m, a) -> {
                 logged.add(m.getName());
                 return null;
             }));
@@ -170,6 +170,7 @@ class HoldingFilterTest {
         session.put(MfaService.S_VERIFIED, VerifiedMark.create("anna", Long.MAX_VALUE));
         assertTrue(passes(PAGE));
         cutoffs = null;
+        filter = null;
         assertFalse(passes(PAGE));
     }
 
@@ -232,6 +233,7 @@ class HoldingFilterTest {
         attributes.put(MfaFilter.SERAPH_AUTH_STATUS, MfaFilter.SERAPH_LOGIN_SUCCESS);
         assertTrue(passes(PAGE), "Basic needs no session");
         cutoffs = null;
+        filter = null;
         assertTrue(passes(PAGE), "Basic needs no session");
         headers.clear();
         sessionCreated = RESET;
@@ -241,11 +243,13 @@ class HoldingFilterTest {
     @Test
     void stopsHoldingWhenTheNewVersionDoesNotStartAndSaysSoOnce() throws Exception {
         assertFalse(passes(PAGE));
+        clock += HOLD - 1;
+        assertFalse(passes(PAGE));
         assertEquals(List.of(), logged);
-        until = System.currentTimeMillis();
+        clock++;
         assertTrue(passes(PAGE));
-        reuse = true;
-        assertTrue(passes(PAGE));
+        clock--;
+        assertTrue(passes(PAGE), "the hold does not come back");
         assertEquals(List.of("error"), logged);
     }
 }

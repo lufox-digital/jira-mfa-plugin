@@ -28,6 +28,7 @@ import javax.servlet.Filter;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Keeps the second step enforced while the app is updated. Jira disables the
@@ -81,7 +82,8 @@ public class UpdateGuard implements AutoCloseable {
             if (!settings.enabled) {
                 return;
             }
-            Filter filter = new HoldingFilter(mfa.env(), settings, cutoffs(), System.currentTimeMillis() + HOLD_MILLIS, LOG);
+            Filter filter = new HoldingFilter(mfa.env(), settings, cutoffs(), TimeUnit.MILLISECONDS.toNanos(HOLD_MILLIS),
+                    System::nanoTime, LOG);
             ServletFilterModuleDescriptor descriptor = descriptor(filter, servletModules());
             servletModules().addFilterModule(descriptor);
             holding = descriptor;

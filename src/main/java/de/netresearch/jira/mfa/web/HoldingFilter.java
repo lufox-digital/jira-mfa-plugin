@@ -23,6 +23,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongSupplier;
 
 /**
  * Stands in for {@link MfaFilter} while the app is updated, see
@@ -39,15 +40,19 @@ class HoldingFilter implements Filter {
     private final MfaSettings settings;
     /** Per user key {factors changed, reset at}; null when unknown, then no session counts as verified. */
     final Map<String, long[]> cutoffs;
-    private final long until;
+    private final long holdNanos;
+    private final LongSupplier nanoClock;
+    private final long begin;
     private final Logger log;
-    private final AtomicBoolean endLogged = new AtomicBoolean();
+    private final AtomicBoolean ended = new AtomicBoolean();
 
-    HoldingFilter(JiraEnvironment env, MfaSettings settings, Map<String, long[]> cutoffs, long until, Logger log) {
+    HoldingFilter(JiraEnvironment env, MfaSettings settings, Map<String, long[]> cutoffs, long holdNanos, LongSupplier nanoClock, Logger log) {
         this.env = env;
         this.settings = settings;
         this.cutoffs = cutoffs;
-        this.until = until;
+        this.holdNanos = holdNanos;
+        this.nanoClock = nanoClock;
+        this.begin = nanoClock.getAsLong();
         this.log = log;
     }
 
@@ -64,13 +69,7 @@ class HoldingFilter implements Filter {
     @Override
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException, ServletException {
         HttpServletRequest req = (HttpServletRequest) request;
-        // A version that does not start must not lock everybody out for good.
-        boolean ended = System.currentTimeMillis() >= until;
-        if (ended && endLogged.compareAndSet(false, true)) {
-            log.error("The new version of the two-step verification app has not started in time. From now on NO second step "
-                    + "is enforced until it runs. Check the app under Manage apps.");
-        }
-        if (ended || mayPass(req, env.currentUser())) {
+        if (hasEnded() || mayPass(req, env.currentUser())) {
             chain.doFilter(request, response);
             return;
         }
@@ -86,6 +85,15 @@ class HoldingFilter implements Filter {
         resp.setHeader("Cache-Control", "no-store");
         resp.getOutputStream().write(("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\""
                 + RETRY_SECONDS + "\"><title>Jira</title></head><body><p>" + MESSAGE + "</p></body></html>").getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** A version that does not start must not lock everybody out for good. Once over, the hold does not come back. */
+    private boolean hasEnded() {
+        if (!ended.get() && nanoClock.getAsLong() - begin >= holdNanos && ended.compareAndSet(false, true)) {
+            log.error("The new version of the two-step verification app has not started in time. From now on NO second step "
+                    + "is enforced until it runs. Check the app under Manage apps.");
+        }
+        return ended.get();
     }
 
     /** The cases {@link MfaFilter#decide} passes that can be told without the app's services. */
