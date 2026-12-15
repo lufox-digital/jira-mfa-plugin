@@ -94,9 +94,7 @@ class HoldingFilter implements Filter {
                 || env.isRecoveryAdmin(user)) {
             return true;
         }
-        String authorization = req.getHeader("Authorization");
-        if (RequestClassifier.scheme(authorization) == AuthScheme.BASIC && MfaFilter.basicPasswordChecked(req)
-                && user.getUsername().equalsIgnoreCase(MfaFilter.basicUser(authorization))) {
+        if (isBasicLogin(req, user)) {
             return settings.isBasicAuthAllowedFor(user.getUsername()) || isExempt(user);
         }
         HttpSession session = req.getSession(false);
@@ -105,8 +103,7 @@ class HoldingFilter implements Filter {
             if (session.getCreationTime() < cutoff[1]) {
                 return false;
             }
-            if (VerifiedMark.isValid(session.getAttribute(MfaService.S_VERIFIED), user.getKey(), cutoff[0])
-                    || MfaFilter.noneCached(session, user, cutoff[0])) {
+            if (hasValidMark(session, user, cutoff[0])) {
                 return true;
             }
         }
@@ -116,6 +113,17 @@ class HoldingFilter implements Filter {
         }
         // Without the last reset a session that must end cannot be told from one that may go on.
         return (session == null || cutoff != null) && isExempt(user);
+    }
+
+    private static boolean isBasicLogin(HttpServletRequest req, ApplicationUser user) {
+        String authorization = req.getHeader("Authorization");
+        return RequestClassifier.scheme(authorization) == AuthScheme.BASIC && MfaFilter.basicPasswordChecked(req)
+                && user.getUsername().equalsIgnoreCase(MfaFilter.basicUser(authorization));
+    }
+
+    private static boolean hasValidMark(HttpSession session, ApplicationUser user, long factorsChanged) {
+        return VerifiedMark.isValid(session.getAttribute(MfaService.S_VERIFIED), user.getKey(), factorsChanged)
+                || MfaFilter.noneCached(session, user, factorsChanged);
     }
 
     private boolean isExempt(ApplicationUser user) {
