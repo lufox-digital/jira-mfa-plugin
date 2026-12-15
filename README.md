@@ -64,6 +64,17 @@ Host versions are pinned in `pom.xml` to what Jira 9.12.3 ships (Active Objects 
 3. Upload the jar in *Administration > Manage apps > Upload app*. Uploading must be enabled (`-Dupm.plugin.upload.enabled=true` on Jira 9.x). Alternatively use `read -rs JIRA_PAT && export JIRA_PAT && JIRA_BASE_URL=<base URL> it/install-plugin.sh <jar>` (UPM REST API; `read -rs` keeps the token out of the shell history) with a personal access token of an administrator: UPM issues its upload token to a token request with `os_authType=any`, not with `os_authType=basic`. Basic authentication (`JIRA_ADMIN_USER`/`JIRA_ADMIN_PASS`) works too until that administrator has enrolled or the grace period has expired; after that the plugin refuses it.
 4. Open *Administration > System > Security > Two-step verification* (`/plugins/servlet/mfa/admin`) and review the settings before users log in. The plugin is **active immediately after installation** with the defaults below.
 
+### Update
+
+Upload the new jar over the installed version; do not disable or uninstall the app first. During an update Jira takes the running version out of service before the new version's filter is in place (0.3 to 4.5 seconds on the test instance). The outgoing version bridges that time: it answers `503` with `Retry-After` to every request whose user has not completed the second step, and a page reloads by itself. Verified sessions, personal access tokens, OAuth and Basic requests of allow-listed users continue. Users who need no second factor continue if their session was used in the last five minutes; others, and users in their grace period, wait like unverified sessions.
+
+- **The version that is being replaced has to contain this protection.** Versions up to and including 0.4.0 do not: while one of them is updated, whoever has only the password is let in for those seconds. Do that update while users cannot reach Jira, for example with the reverse proxy closed to them.
+- **Disabling or uninstalling the app and enabling or installing it again is not covered.** The second factor is off for everybody until the app has started.
+- **If the new version does not start**, the outgoing version stops answering `503` two minutes after the update began, so that Jira stays usable. From then on there is no second factor, as with a disabled app. Check that the app is enabled after each update; a working version with the same or a higher version number can be uploaded over the failed one.
+- **Updating another app that this app depends on is not covered either** (Active Objects, for example). Jira's plugin system then disables this app and enables it again without announcing an update of it. Taken from the plugin system's code, not measured.
+- **Jira ignores an upload of a lower version than the installed one** and still reports the upload as done. Going back to an older version takes uninstalling the app first, with the second factor off until it is installed again.
+- **Data Center clusters are not tested.** The protection acts on the node whose plugin system announces the update; whether every node does has not been checked.
+
 ### Settings
 
 | Setting | Default | Notes |
@@ -135,7 +146,7 @@ Disabling the plugin removes the second factor for everybody. Basic authenticati
 
 ## Tests
 
-- **Unit tests** (`build/mvn.sh -B test`): RFC 6238 test vectors, drift window and replay rejection, recovery code generation, normalisation and hashing, the attempt limiter (including parallel attempts), the enforcement policy, request classification (including Jira's `/s/` cache prefix), the verified-session mark, the passkey origin and related origins, the choice of the relying party ID, which passkeys count as older, the notice deadline and the notice texts, the relying party IDs in the users overview and its CSV, complete passkey ceremonies with a software authenticator, the well-known answer, the stored settings and the AES-GCM key handling (including a missing key file and a leftover temporary file).
+- **Unit tests** (`build/mvn.sh -B test`): RFC 6238 test vectors, drift window and replay rejection, recovery code generation, normalisation and hashing, the attempt limiter (including parallel attempts), the enforcement policy, request classification (including Jira's `/s/` cache prefix), the verified-session mark, the passkey origin and related origins, the choice of the relying party ID, which passkeys count as older, the notice deadline and the notice texts, the relying party IDs in the users overview and its CSV, complete passkey ceremonies with a software authenticator, the well-known answer, the stand-in during an update, the stored settings and the AES-GCM key handling (including a missing key file and a leftover temporary file).
 - **Integration test** (`it/`) against `atlassian/jira-software:9.12.3` in Docker, driven by headless Chromium (Playwright) and `otplib` as an independent TOTP implementation:
 
 ```bash
@@ -152,6 +163,8 @@ JIRA_ADMIN_PAT=<admin token> JIRA_RECOVERY_PASS=<secret> node e2e.mjs
 ```
 
 `related-origins.mjs` (same environment variables; needs `openssl`) serves the instance as `https://jira.example.com` and `https://jira.example.org` through a TLS proxy and covers: the well-known document (methods, path variants, anonymous and unverified session, not served by default), an invalid origin refused on the admin page, a passkey of the old host used on the new one through Chromium's related origin request, the move including a new passkey and the choice between the two on each host, the relying party IDs in the users overview and its CSV, the notice after a sign-in with an old passkey (none without a deadline, an invalid deadline refused, English and German, gone after *Continue* for that session, none for a new passkey, the wording with a new passkey and after the deadline), and the move through *Passkey relying party ID* alone: with the base URL on the old host, a passkey added there belongs to the new ID (Chromium reads the list on the new host) and signs in on the new host. With `JIRA_UPGRADE_JAR=<jar>` the first passkey comes from the plugin version installed before.
+
+`update-gap.mjs` measures the update on a throwaway instance: `JIRA_ADMIN_PAT=<admin token> JIRA_CONTAINER=jira-mfa-jira node update-gap.mjs <jar> <jar of a higher version>`. It restarts Jira five times and updates the app five times after each start, to the same and to the higher version, while a password-only session, new logins and Basic requests ask for content in parallel with a verified session. It fails if one of the password-only requests gets content, if the verified session is refused, if Jira did not carry out an update, or if the measurement sees no unprotected answers while the app is disabled.
 
 Not covered by the automated tests: the last-factor rule, exempt groups and users, two-legged OAuth, Service Management and the mobile app.
 

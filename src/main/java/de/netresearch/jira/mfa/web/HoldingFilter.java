@@ -1,0 +1,105 @@
+package de.netresearch.jira.mfa.web;
+
+import com.atlassian.jira.user.ApplicationUser;
+import de.netresearch.jira.mfa.core.MfaSettings;
+import de.netresearch.jira.mfa.core.RequestClassifier;
+import de.netresearch.jira.mfa.core.RequestClassifier.AuthScheme;
+import de.netresearch.jira.mfa.core.VerifiedMark;
+import de.netresearch.jira.mfa.service.JiraEnvironment;
+import de.netresearch.jira.mfa.service.MfaService;
+
+import javax.servlet.Filter;
+import javax.servlet.FilterChain;
+import javax.servlet.FilterConfig;
+import javax.servlet.ServletException;
+import javax.servlet.ServletRequest;
+import javax.servlet.ServletResponse;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+
+/**
+ * Stands in for {@link MfaFilter} while the app is updated, see
+ * {@link UpdateGuard}. It belongs to the outgoing version, whose services are
+ * gone by then, so it decides on the request, the session and what was known
+ * when the update began. What it cannot decide it answers with 503 instead of
+ * a challenge, because the pages of the second step are missing as well.
+ */
+class HoldingFilter implements Filter {
+    static final String RETRY_SECONDS = "5";
+    private static final String MESSAGE = "The two-step verification app is being updated. Try again in a few seconds.";
+
+    private final JiraEnvironment env;
+    private final MfaSettings settings;
+    /** Per user key {factors changed, reset at}; null when unknown, then no session counts as verified. */
+    final Map<String, long[]> cutoffs;
+    private final long until;
+
+    HoldingFilter(JiraEnvironment env, MfaSettings settings, Map<String, long[]> cutoffs, long until) {
+        this.env = env;
+        this.settings = settings;
+        this.cutoffs = cutoffs;
+        this.until = until;
+    }
+
+    @Override
+    public void init(FilterConfig filterConfig) {
+        // everything comes with the constructor
+    }
+
+    @Override
+    public void destroy() {
+        // nothing to release
+    }
+
+    @Override
+    public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException, ServletException {
+        HttpServletRequest req = (HttpServletRequest) request;
+        // A version that does not start must not lock everybody out for good.
+        if (System.currentTimeMillis() >= until || mayPass(req, env.currentUser())) {
+            chain.doFilter(request, response);
+            return;
+        }
+        HttpServletResponse resp = (HttpServletResponse) response;
+        resp.setHeader("Retry-After", RETRY_SECONDS);
+        String path = RequestClassifier.dispatchPath(req.getServletPath(), req.getPathInfo());
+        if (MfaFilter.isApi(req, path) || !"GET".equalsIgnoreCase(req.getMethod())) {
+            MfaServletSupport.json(resp, 503, "{\"errorMessages\":[\"" + MESSAGE + "\"]}");
+            return;
+        }
+        resp.setStatus(503);
+        resp.setContentType("text/html;charset=UTF-8");
+        resp.setHeader("Cache-Control", "no-store");
+        resp.getOutputStream().write(("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\""
+                + RETRY_SECONDS + "\"><title>Jira</title></head><body><p>" + MESSAGE + "</p></body></html>").getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** The cases {@link MfaFilter#decide} passes that can be told without the app's services. */
+    boolean mayPass(HttpServletRequest req, ApplicationUser user) {
+        if (user == null || req.getAttribute(MfaFilter.PAT_ATTRIBUTE) != null || req.getAttribute(MfaFilter.OAUTH_ATTRIBUTE) != null
+                || env.isRecoveryAdmin(user)) {
+            return true;
+        }
+        String authorization = req.getHeader("Authorization");
+        if (RequestClassifier.scheme(authorization) == AuthScheme.BASIC && MfaFilter.basicPasswordChecked(req)
+                && user.getUsername().equalsIgnoreCase(MfaFilter.basicUser(authorization))) {
+            return settings.isBasicAuthAllowedFor(user.getUsername());
+        }
+        HttpSession session = req.getSession(false);
+        long[] cutoff = cutoffs == null ? null : cutoffs.getOrDefault(user.getKey(), new long[]{0L, 0L});
+        if (session != null && cutoff != null) {
+            if (session.getCreationTime() < cutoff[1]) {
+                return false;
+            }
+            if (VerifiedMark.isValid(session.getAttribute(MfaService.S_VERIFIED), user.getKey(), cutoff[0])
+                    || MfaFilter.noneCached(session, user, cutoff[0])) {
+                return true;
+            }
+        }
+        String path = RequestClassifier.dispatchPath(req.getServletPath(), req.getPathInfo());
+        return !path.startsWith(RequestClassifier.MFA_PREFIX) && MfaFilter.isOpen(req, path);
+    }
+}

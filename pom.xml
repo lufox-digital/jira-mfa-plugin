@@ -53,6 +53,7 @@
     <sal.version>5.0.3</sal.version>
     <template.renderer.version>5.0.4</template.renderer.version>
     <audit.api.version>1.15.1</audit.api.version>
+    <plugins.version>7.1.7</plugins.version>
     <spring.scanner.version>3.0.3</spring.scanner.version>
     <!-- Embedded libraries -->
     <webauthn.version>2.10.1</webauthn.version>
@@ -157,6 +158,55 @@
         </exclusion>
       </exclusions>
     </dependency>
+    <!-- the plugin system's events and servlet filters; Jira 9.12.3 ships 7.1.7 -->
+    <dependency>
+      <groupId>com.atlassian.plugins</groupId>
+      <artifactId>atlassian-plugins-api</artifactId>
+      <version>${plugins.version}</version>
+      <scope>provided</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>com.atlassian.plugins</groupId>
+      <artifactId>atlassian-plugins-core</artifactId>
+      <version>${plugins.version}</version>
+      <scope>provided</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>com.atlassian.plugins</groupId>
+      <artifactId>atlassian-plugins-servlet</artifactId>
+      <version>${plugins.version}</version>
+      <scope>provided</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.dom4j</groupId>
+      <artifactId>dom4j</artifactId>
+      <version>2.1.3</version>
+      <scope>provided</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
     <dependency>
       <groupId>javax.inject</groupId>
       <artifactId>javax.inject</artifactId>
@@ -212,6 +262,13 @@
     </dependency>
 
     <!-- Tests -->
+    <dependency>
+      <!-- used by the plugin system's module descriptors -->
+      <groupId>jaxen</groupId>
+      <artifactId>jaxen</artifactId>
+      <version>1.1.4</version>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
