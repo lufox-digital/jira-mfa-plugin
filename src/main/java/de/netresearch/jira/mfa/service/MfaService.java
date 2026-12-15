@@ -26,6 +26,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -233,7 +234,7 @@ public class MfaService {
      * that makes the change updates its cache at once; other nodes of a Data
      * Center cluster see it within {@link #FACTORS_CHANGED_TTL_MILLIS}.
      */
-    private long factorsChanged(String userKey) {
+    public long factorsChanged(String userKey) {
         return cutoffs(userKey)[0];
     }
 
@@ -284,9 +285,11 @@ public class MfaService {
         factorsChanged.remove(user.getKey());
     }
 
-    /** True when a factor was added, removed or reset at or after {@code millis}. */
-    public boolean factorsChangedSince(String userKey, long millis) {
-        return factorsChanged(userKey) >= millis;
+    /** Per user key {last factor change, last admin reset} of every known user, read afresh. */
+    public Map<String, long[]> sessionCutoffs() {
+        Map<String, long[]> out = new HashMap<>();
+        store.allUsers().forEach((key, u) -> out.put(key, new long[]{u.getFactorsChanged(), u.getResetAt()}));
+        return out;
     }
 
     public String csrfToken(HttpSession session) {
