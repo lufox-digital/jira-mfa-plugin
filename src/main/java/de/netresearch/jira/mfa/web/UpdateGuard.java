@@ -1,17 +1,18 @@
 package de.netresearch.jira.mfa.web;
 
 import com.atlassian.jira.component.ComponentAccessor;
+import com.atlassian.jira.security.groups.GroupManager;
 import com.atlassian.plugin.ModuleDescriptor;
 import com.atlassian.plugin.PluginPermission;
 import com.atlassian.plugin.event.PluginEventListener;
 import com.atlassian.plugin.event.PluginEventManager;
-import com.atlassian.plugin.event.events.PluginDisabledEvent;
 import com.atlassian.plugin.event.events.PluginEnabledEvent;
 import com.atlassian.plugin.event.events.PluginUpgradingEvent;
 import com.atlassian.plugin.impl.StaticPlugin;
 import com.atlassian.plugin.module.ModuleFactory;
 import com.atlassian.plugin.servlet.ServletModuleManager;
 import com.atlassian.plugin.servlet.descriptors.ServletFilterModuleDescriptor;
+import de.netresearch.jira.mfa.core.EnforcementPolicy;
 import de.netresearch.jira.mfa.core.MfaSettings;
 import de.netresearch.jira.mfa.core.RequestClassifier;
 import de.netresearch.jira.mfa.core.VerifiedMark;
@@ -41,13 +42,13 @@ import java.util.Set;
  * uninstalling the app is an administrator's decision and is not held up.
  */
 @Named
-public class UpdateGuard {
+public class UpdateGuard implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(UpdateGuard.class);
     /** An update left the app without its filter for up to 4.5 seconds on a test instance; a failed one must not lock people out for long. */
     static final long HOLD_MILLIS = 120_000L;
     /** Loads what the holding filter needs now: the app's class loader may be closed once the old version is uninstalled. */
     private static final List<Class<?>> NEEDED = List.of(RequestClassifier.class, RequestClassifier.AuthScheme.class,
-            VerifiedMark.class, MfaFilter.class, MfaServletSupport.class);
+            VerifiedMark.class, MfaFilter.class, MfaServletSupport.class, EnforcementPolicy.class, GroupManager.class);
 
     private final MfaService mfa;
     private final PluginEventManager events;
@@ -80,7 +81,7 @@ public class UpdateGuard {
             if (!settings.enabled) {
                 return;
             }
-            Filter filter = new HoldingFilter(mfa.env(), settings, cutoffs(), System.currentTimeMillis() + HOLD_MILLIS);
+            Filter filter = new HoldingFilter(mfa.env(), settings, cutoffs(), System.currentTimeMillis() + HOLD_MILLIS, LOG);
             ServletFilterModuleDescriptor descriptor = descriptor(filter, servletModules());
             servletModules().addFilterModule(descriptor);
             holding = descriptor;
@@ -98,9 +99,14 @@ public class UpdateGuard {
         }
     }
 
-    @PluginEventListener
-    public void onDisabled(PluginDisabledEvent event) {
-        if (holding == null && isThisApp(event.getPlugin().getKey())) {
+    /**
+     * Called by Spring when it destroys the bean: the app is disabled, or its
+     * start failed after the bean was created. During an update the guard
+     * stays registered until the new version is enabled.
+     */
+    @Override
+    public void close() {
+        if (holding == null) {
             events.unregister(this);
         }
     }

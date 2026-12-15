@@ -1,12 +1,14 @@
 package de.netresearch.jira.mfa.web;
 
 import com.atlassian.jira.user.ApplicationUser;
+import de.netresearch.jira.mfa.core.EnforcementPolicy;
 import de.netresearch.jira.mfa.core.MfaSettings;
 import de.netresearch.jira.mfa.core.RequestClassifier;
 import de.netresearch.jira.mfa.core.RequestClassifier.AuthScheme;
 import de.netresearch.jira.mfa.core.VerifiedMark;
 import de.netresearch.jira.mfa.service.JiraEnvironment;
 import de.netresearch.jira.mfa.service.MfaService;
+import org.slf4j.Logger;
 
 import javax.servlet.Filter;
 import javax.servlet.FilterChain;
@@ -20,6 +22,7 @@ import javax.servlet.http.HttpSession;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Stands in for {@link MfaFilter} while the app is updated, see
@@ -37,12 +40,15 @@ class HoldingFilter implements Filter {
     /** Per user key {factors changed, reset at}; null when unknown, then no session counts as verified. */
     final Map<String, long[]> cutoffs;
     private final long until;
+    private final Logger log;
+    private final AtomicBoolean endLogged = new AtomicBoolean();
 
-    HoldingFilter(JiraEnvironment env, MfaSettings settings, Map<String, long[]> cutoffs, long until) {
+    HoldingFilter(JiraEnvironment env, MfaSettings settings, Map<String, long[]> cutoffs, long until, Logger log) {
         this.env = env;
         this.settings = settings;
         this.cutoffs = cutoffs;
         this.until = until;
+        this.log = log;
     }
 
     @Override
@@ -59,7 +65,12 @@ class HoldingFilter implements Filter {
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException, ServletException {
         HttpServletRequest req = (HttpServletRequest) request;
         // A version that does not start must not lock everybody out for good.
-        if (System.currentTimeMillis() >= until || mayPass(req, env.currentUser())) {
+        boolean ended = System.currentTimeMillis() >= until;
+        if (ended && endLogged.compareAndSet(false, true)) {
+            log.error("The new version of the two-step verification app has not started in time. From now on NO second step "
+                    + "is enforced until it runs. Check the app under Manage apps.");
+        }
+        if (ended || mayPass(req, env.currentUser())) {
             chain.doFilter(request, response);
             return;
         }
@@ -86,7 +97,7 @@ class HoldingFilter implements Filter {
         String authorization = req.getHeader("Authorization");
         if (RequestClassifier.scheme(authorization) == AuthScheme.BASIC && MfaFilter.basicPasswordChecked(req)
                 && user.getUsername().equalsIgnoreCase(MfaFilter.basicUser(authorization))) {
-            return settings.isBasicAuthAllowedFor(user.getUsername());
+            return settings.isBasicAuthAllowedFor(user.getUsername()) || isExempt(user);
         }
         HttpSession session = req.getSession(false);
         long[] cutoff = cutoffs == null ? null : cutoffs.getOrDefault(user.getKey(), new long[]{0L, 0L});
@@ -100,6 +111,14 @@ class HoldingFilter implements Filter {
             }
         }
         String path = RequestClassifier.dispatchPath(req.getServletPath(), req.getPathInfo());
-        return !path.startsWith(RequestClassifier.MFA_PREFIX) && MfaFilter.isOpen(req, path);
+        if (!path.startsWith(RequestClassifier.MFA_PREFIX) && MfaFilter.isOpen(req, path)) {
+            return true;
+        }
+        // Without the last reset a session that must end cannot be told from one that may go on.
+        return (session == null || cutoff != null) && isExempt(user);
+    }
+
+    private boolean isExempt(ApplicationUser user) {
+        return EnforcementPolicy.isExempt(settings, user.getUsername(), env.groups(user));
     }
 }
