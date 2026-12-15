@@ -7,8 +7,8 @@
 // Env: JIRA_BASE_URL, JIRA_ADMIN_PAT (personal access token of an administrator),
 //      JIRA_CONTAINER (name of the Docker container), GAP_STARTS (default 5), IT_OUT.
 // Each start is followed by five updates and one disable/enable. The disabled
-// phase is the positive control: there password-only requests must be seen to get
-// content, otherwise the measurement could not detect a gap.
+// phase is the positive control: there each kind of password-only request must be
+// seen to get content, otherwise the measurement could not detect a gap.
 // Jira discards an upload of a lower version without an error, so a round counts
 // only when Jira logged the update. To get back to the lower version, the app is
 // removed and installed again between two rounds.
@@ -26,14 +26,17 @@ import { launch, assert, basicAuth, cookieHeader, BASE, OUT } from './lib.mjs';
 const KEY = 'de.netresearch.jira.jira-mfa-plugin';
 const PAT = process.env.JIRA_ADMIN_PAT;
 const CONTAINER = process.env.JIRA_CONTAINER;
-const STARTS = Number(process.env.GAP_STARTS || 5);
+const STARTS = Number(process.env.GAP_STARTS ?? 5);
 const jars = process.argv.slice(2, 4);
 if (!PAT || !CONTAINER || jars.length !== 2) throw new Error('JIRA_ADMIN_PAT, JIRA_CONTAINER and two jars are required');
+if (!Number.isInteger(STARTS) || STARTS < 1) throw new Error('GAP_STARTS must be a positive integer');
+if (!/^http:\/\/[^/?#]+$/.test(BASE)) throw new Error('JIRA_BASE_URL must be http://<host>[:<port>] without a path');
 const URLS = ['/secure/Dashboard.jspa', '/rest/api/2/myself'];
 const WORKERS = 4; // parallel password-only request loops per URL
 const PAUSE = 10; // ms between two requests of one loop
 const JIRA_LOG = '/var/atlassian/application-data/jira/log/atlassian-jira.log';
 const SETTLE = 8000; // ms of measurement after UPM reports the end of a step
+const DEADLINE = 30000; // ms for one request; a measured one that takes longer counts as HTTP 0
 
 const RUN = Date.now().toString(36);
 const USER = { name: 'gap' + RUN, pass: 'Gap-Pass-' + RUN };
@@ -42,7 +45,7 @@ const LOG = path.join(OUT, 'update-gap-' + RUN + '.jsonl');
 const log = (o) => fs.appendFileSync(LOG, JSON.stringify(o) + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const iso = (ms) => new Date(ms).toISOString();
-const admin = (p, init = {}) => fetch(BASE + p, { ...init, headers: { Authorization: 'Bearer ' + PAT, ...init.headers } });
+const admin = (p, init = {}) => fetch(BASE + p, { signal: AbortSignal.timeout(DEADLINE), ...init, headers: { Authorization: 'Bearer ' + PAT, ...init.headers } });
 
 async function waitFor(cond, what) {
   for (let i = 0; i < 900; i++) {
@@ -52,16 +55,24 @@ async function waitFor(cond, what) {
   throw new Error('timeout: ' + what);
 }
 // /status says RUNNING while Jira still answers everything else with 503.
-const waitForJira = () => waitFor(async () => (await fetch(BASE + '/rest/api/2/serverInfo')).status === 200, 'Jira running');
+const waitForJira = () => waitFor(async () => (await fetch(BASE + '/rest/api/2/serverInfo', { signal: AbortSignal.timeout(DEADLINE) })).status === 200, 'Jira running');
 
 // ---- UPM ----------------------------------------------------------------------
 async function installed() {
   const r = await admin('/rest/plugins/1.0/?os_authType=any', { headers: { Accept: 'application/vnd.atl.plugins.installed+json' } });
-  const p = r.ok ? (await r.json()).plugins.find((x) => x.key === KEY) : null;
+  if (!r.ok) throw new Error('plugin list: HTTP ' + r.status); // says nothing about the app
+  const p = (await r.json()).plugins.find((x) => x.key === KEY);
   return { token: r.headers.get('upm-token'), enabled: !!p && p.enabled, version: p ? p.version : null };
 }
-async function upload(jar, step) {
-  const { token } = await installed();
+async function upmToken() {
+  let token = null;
+  await waitFor(async () => { ({ token } = await installed()); return token; }, 'plugin list');
+  return token;
+}
+const versions = [null, null]; // of the two jars, known after their first upload
+async function upload(n, step) {
+  const jar = jars[n];
+  const token = await upmToken();
   const form = new FormData();
   form.append('plugin', new Blob([fs.readFileSync(jar)], { type: 'application/java-archive' }), path.basename(jar));
   step('upload sent');
@@ -72,21 +83,31 @@ async function upload(jar, step) {
   // Wait for the task, not for the plugin list: for an update to the same version
   // the list shows the old plugin, enabled in the wanted version, from the start.
   const task = new URL(JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)).links.self, BASE).pathname;
+  // A finished task redirects to the app (303); a failed one answers 200 with done and an error.
+  let error = null;
   await waitFor(async () => {
     const t = await admin(task, { redirect: 'manual' });
-    return t.status >= 300 || (await t.json()).status?.done !== false;
+    const status = t.status === 200 ? (await t.json()).status : null;
+    if (status?.done) error = status.errorMessage || status.contentType;
+    return t.status === 303 || error;
   }, 'UPM task');
+  if (error) throw new Error('UPM failed to install ' + jar + ': ' + error);
   step('UPM task done');
-  await waitFor(async () => (await installed()).enabled, 'app enabled');
+  await waitFor(async () => {
+    const { enabled, version } = await installed();
+    if (!enabled || (versions[n] ? version !== versions[n] : versions.includes(version))) return false;
+    versions[n] = version;
+    return true;
+  }, 'app enabled in the version of ' + jar);
   step('app enabled');
 }
 async function remove() {
-  const { token } = await installed();
+  const token = await upmToken();
   await admin('/rest/plugins/1.0/' + KEY + '-key?token=' + encodeURIComponent(token), { method: 'DELETE' });
   await waitFor(async () => (await installed()).version === null, 'app removed');
 }
 async function setEnabled(enabled, step) {
-  const { token } = await installed();
+  const token = await upmToken();
   const type = 'application/vnd.atl.plugins.plugin+json';
   step(enabled ? 'enable sent' : 'disable sent');
   const r = await admin('/rest/plugins/1.0/' + KEY + '-key?token=' + encodeURIComponent(token), {
@@ -150,7 +171,7 @@ function get(url, headers) {
   return new Promise((resolve) => {
     const failed = (e) => resolve({ status: 0, body: String(e) });
     http.get({
-      host: base.hostname, port: base.port || 80, path: url, agent,
+      host: base.hostname, port: base.port || 80, path: url, agent, signal: AbortSignal.timeout(DEADLINE),
       headers: { ...headers, Accept: url.startsWith('/rest/') ? 'application/json' : 'text/html' },
     }, (res) => {
       let body = '';
@@ -173,11 +194,16 @@ function verdict(url, a) {
 }
 // A login with the password alone, then a request with the new session.
 async function loginAndGet(url) {
-  const r = await fetch(BASE + '/login.jsp', {
-    method: 'POST', redirect: 'manual', body: new URLSearchParams({ os_username: USER.name, os_password: USER.pass }),
-  }).catch(() => null);
-  if (!r) return { status: 0, body: '' };
-  await r.arrayBuffer();
+  let r;
+  try {
+    r = await fetch(BASE + '/login.jsp', {
+      method: 'POST', redirect: 'manual', body: new URLSearchParams({ os_username: USER.name, os_password: USER.pass }),
+      signal: AbortSignal.timeout(DEADLINE),
+    });
+    await r.arrayBuffer();
+  } catch (e) {
+    return { status: 0, body: String(e) };
+  }
   return get(url, { Cookie: r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ') });
 }
 function startPolling(cookies) {
@@ -212,9 +238,12 @@ async function round(type, name, cookies, act) {
   const poll = startPolling(cookies);
   const steps = [];
   await sleep(1000);
-  await act((step) => steps.push({ at: iso(Date.now()), step }));
-  await sleep(SETTLE);
-  await poll.stop();
+  try {
+    await act((step) => steps.push({ at: iso(Date.now()), step }));
+    await sleep(SETTLE);
+  } finally {
+    await poll.stop();
+  }
   const count = (who) => poll.answers.filter((a) => a.who === who)
     .reduce((m, a) => ({ ...m, [a.verdict]: (m[a.verdict] || 0) + 1 }), {});
   const open = poll.answers.filter((a) => a.who !== 'verified' && a.verdict === 'content');
@@ -241,18 +270,10 @@ async function round(type, name, cookies, act) {
 let current = null;
 async function install(n) {
   if (current !== null && n < current) await remove();
-  await upload(jars[n], () => {});
+  await upload(n, () => {});
   current = n;
 }
-await waitForJira();
-await remove();
-await install(0);
-const made = await admin('/rest/api/2/user', {
-  method: 'POST', headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ name: USER.name, password: USER.pass, emailAddress: USER.name + '@example.com', displayName: USER.name }),
-});
-assert(made.status === 201, 'test user created');
-for (let s = 1; s <= STARTS; s++) {
+async function start(s) {
   // the first update after a start is an upgrade in every other start, so start from the lower version
   if (current !== 0) await install(0);
   execFileSync('docker', ['restart', CONTAINER], { stdio: 'ignore' });
@@ -265,25 +286,48 @@ for (let s = 1; s <= STARTS; s++) {
       if (current !== 0) await install(0);
       current = 1;
     }
-    await round('update', 'start ' + s + ', update ' + i + ' to ' + (same ? 'the same' : 'a higher') + ' version', cookies, (step) => upload(jars[current], step));
+    await round('update', 'start ' + s + ', update ' + i + ' to ' + (same ? 'the same' : 'a higher') + ' version', cookies, (step) => upload(current, step));
   }
   await round('disable', 'start ' + s + ', disable (control)', cookies, (step) => setEnabled(false, step));
   await round('enable', 'start ' + s + ', enable', cookies, (step) => setEnabled(true, step));
   execFileSync('docker', ['cp', CONTAINER + ':' + JIRA_LOG, LOG.replace('.jsonl', '-start' + s + '.log')], { stdio: 'ignore' });
 }
 
-// the timebomb licence has ten seats
-await admin('/rest/api/2/user?username=' + USER.name, { method: 'DELETE' });
+// The timebomb licence has ten seats. A failure is reported, but never hides the error that ended the run.
+async function deleteUser() {
+  try {
+    await waitForJira();
+    const r = await admin('/rest/api/2/user?username=' + USER.name, { method: 'DELETE' });
+    if (r.status !== 204) throw new Error('HTTP ' + r.status);
+  } catch (e) {
+    console.error('the test user ' + USER.name + ' was not deleted: ' + e.message);
+  }
+}
+
+await waitForJira();
+await remove();
+await install(0);
+const made = await admin('/rest/api/2/user', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ name: USER.name, password: USER.pass, emailAddress: USER.name + '@example.com', displayName: USER.name }),
+});
+assert(made.status === 201, 'test user created');
+try {
+  for (let s = 1; s <= STARTS; s++) await start(s);
+} finally {
+  await deleteUser();
+}
 console.log('answers: ' + LOG);
 const updates = rounds.filter((r) => r.type === 'update');
 const leaking = updates.filter((r) => r.open > 0);
 const refused = updates.filter((r) => Object.keys(r.verified).some((v) => v !== 'content'));
 const skipped = updates.filter((r) => !r.updated);
-const blind = rounds.filter((r) => r.type === 'disable' && r.open === 0);
+const blind = rounds.filter((r) => r.type === 'disable')
+  .flatMap((r) => ['unverified', 'login', 'basic'].filter((who) => !r[who].content).map((who) => who + ' in round ' + r.round));
 console.log(leaking.length + ' of ' + updates.length + ' updates let a request with only the password through');
 console.log(refused.length + ' of ' + updates.length + ' updates refused the verified session an answer');
 if (skipped.length) console.log('no update happened in rounds ' + skipped.map((r) => r.round).join(', '));
-if (blind.length) console.log('the control failed: content in the disabled phase was not seen');
+if (blind.length) console.log('the control failed, no content while the app was disabled: ' + blind.join(', '));
 const ok = !leaking.length && !refused.length && !skipped.length && !blind.length;
 console.log(ok ? 'UPDATE GAP TEST PASSED' : 'UPDATE GAP TEST FAILED');
 process.exit(ok ? 0 : 1);
