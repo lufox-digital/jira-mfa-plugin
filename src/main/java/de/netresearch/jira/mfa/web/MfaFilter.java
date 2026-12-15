@@ -166,12 +166,10 @@ public class MfaFilter implements Filter {
         if (mfa.isVerified(session, user)) {
             return Decision.PASS;
         }
-        boolean open = RequestClassifier.isOpen(path)
-                || RequestClassifier.isOpenExact(path, req.getRequestURI(), req.getContextPath());
-        if (open && !RequestClassifier.hasEncodedSeparators(req.getRequestURI())) {
+        if (isOpen(req, path)) {
             return Decision.PASS;
         }
-        if (session != null && noneCached(session, user)) {
+        if (session != null && noneCached(session, user, mfa.factorsChanged(user.getKey()))) {
             return Decision.PASS;
         }
         Requirement r = mfa.requirement(user);
@@ -221,7 +219,7 @@ public class MfaFilter implements Filter {
      * no factor was added since it was cached (a password-only session of an
      * attacker must not keep passing after the user enrols).
      */
-    private boolean noneCached(HttpSession session, ApplicationUser user) {
+    static boolean noneCached(HttpSession session, ApplicationUser user, long factorsChanged) {
         Object v = session.getAttribute(S_NONE_UNTIL);
         if (!(v instanceof String)) {
             return false;
@@ -234,13 +232,18 @@ public class MfaFilter implements Filter {
         try {
             long until = Long.parseLong(s.substring(bar + 1));
             return System.currentTimeMillis() < until
-                    && !mfa.factorsChangedSince(user.getKey(), until - NONE_CACHE_MILLIS);
+                    && factorsChanged < until - NONE_CACHE_MILLIS;
         } catch (NumberFormatException e) {
             return false;
         }
     }
 
-    private static boolean isApi(HttpServletRequest req, String path) {
+    static boolean isOpen(HttpServletRequest req, String path) {
+        return (RequestClassifier.isOpen(path) || RequestClassifier.isOpenExact(path, req.getRequestURI(), req.getContextPath()))
+                && !RequestClassifier.hasEncodedSeparators(req.getRequestURI());
+    }
+
+    static boolean isApi(HttpServletRequest req, String path) {
         return RequestClassifier.isApiRequest(path, req.getHeader("Accept"), req.getHeader("X-Requested-With"));
     }
 
