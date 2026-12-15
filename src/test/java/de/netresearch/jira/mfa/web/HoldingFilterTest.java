@@ -240,12 +240,11 @@ class HoldingFilterTest {
 
     @Test
     void stopsHoldingWhenTheNewVersionDoesNotStartAndSaysSoOnce() throws Exception {
-        reuse = true;
-        until = System.currentTimeMillis() + 200L;
         assertFalse(passes(PAGE));
         assertEquals(List.of(), logged);
-        Thread.sleep(250L);
+        until = System.currentTimeMillis();
         assertTrue(passes(PAGE));
+        reuse = true;
         assertTrue(passes(PAGE));
         assertEquals(List.of("error"), logged);
     }
