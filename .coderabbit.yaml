@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  auto_review:
+    # Pull requests start as drafts here; without this they get no review
+    # until they leave draft.
+    drafts: true
