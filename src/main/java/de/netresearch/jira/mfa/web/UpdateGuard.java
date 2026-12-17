@@ -39,8 +39,9 @@ import java.util.concurrent.TimeUnit;
  * <p>The outgoing version therefore registers a {@link HoldingFilter} with
  * Jira's servlet module manager directly, not as a module of the app, so it
  * outlives the app's deactivation. It goes when the new version is enabled, and
- * stops holding after {@link #HOLD_MILLIS} if that never happens. Disabling or
- * uninstalling the app is an administrator's decision and is not held up.
+ * stops holding after {@link #HOLD_MILLIS} if that never happens, also when an
+ * administrator disables or uninstalls the app after the failed update. Without
+ * an update before it, disabling or uninstalling is not held up.
  */
 @Named
 public class UpdateGuard implements AutoCloseable {
