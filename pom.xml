@@ -325,7 +325,7 @@
       <!-- used by the plugin system's module descriptors -->
       <groupId>jaxen</groupId>
       <artifactId>jaxen</artifactId>
-      <version>1.1.4</version>
+      <version>1.2.0-atlassian-2</version>
       <scope>test</scope>
     </dependency>
     <dependency>
