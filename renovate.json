@@ -1,0 +1,26 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "local>lufox-digital/renovate-config"
+  ],
+  "packageRules": [
+    {
+      "description": "Jira 9.12 delivers the libraries with the scope provided, and the plugin is built for exactly these versions. They and the Atlassian build tools change together with the supported Jira version, by hand.",
+      "matchManagers": ["maven"],
+      "matchDepTypes": ["provided"],
+      "enabled": false
+    },
+    {
+      "description": "Atlassian build plugins and the spring scanner share their version properties with provided libraries, see the rule above.",
+      "matchManagers": ["maven"],
+      "matchPackageNames": ["com.atlassian.**"],
+      "enabled": false
+    },
+    {
+      "description": "Jira 9.12 runs on Java 11, so the build stays on that major version.",
+      "matchDepNames": ["java-jdk"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    }
+  ]
+}
